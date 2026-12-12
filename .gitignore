@@ -1,0 +1,22 @@
+# Build output
+build/
+app/build/
+.gradle/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local configuration
+local.properties
+*.iml
+.idea/
+.DS_Store
+
+# Signing
+*.jks
+*.keystore
+keystore.properties
+
+# Logs
+*.log
