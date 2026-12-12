@@ -1,0 +1,43 @@
+package top.yukonga.miuix.demo
+
+import android.content.Context
+
+/**
+ * App-level settings that are separate from the appearance mode, stored in the
+ * same preferences file as [AppThemeMode].
+ */
+object AppSettings {
+    private const val PREF_NAME = "miuix_demo_prefs"
+    private const val KEY_PREDICTIVE_BACK = "predictive_back_enabled"
+    private const val KEY_BAR_BLUR = "bar_blur_enabled"
+
+    /**
+     * Whether the in-app predictive back gesture (progress-tracking return from
+     * the settings tab) is enabled. Defaults to on.
+     */
+    fun loadPredictiveBack(context: Context): Boolean =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PREDICTIVE_BACK, true)
+
+    fun savePredictiveBack(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_PREDICTIVE_BACK, enabled)
+            .apply()
+    }
+
+    /**
+     * Whether the top bar and bottom navigation bar blur the content behind them
+     * (frosted glass). Defaults to on.
+     */
+    fun loadBarBlur(context: Context): Boolean =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BAR_BLUR, true)
+
+    fun saveBarBlur(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BAR_BLUR, enabled)
+            .apply()
+    }
+}
