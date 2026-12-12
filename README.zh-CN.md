@@ -46,11 +46,11 @@ cd miuix-sample
 # 指向你的 SDK
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties
 
-gradle assembleDebug           # 或先 gradle wrapper，再 ./gradlew assembleDebug
+./gradlew assembleDebug
 # 产物：app/build/outputs/apk/debug/app-debug.apk
 ```
 
-仓库没有提交 Gradle wrapper 的 jar，执行一次 `gradle wrapper --gradle-version 9.8.1` 即可生成。
+仓库已包含 Gradle 9.8.1 wrapper，直接 `./gradlew` 即可。
 
 ## 版本矩阵（2026-12）
 

@@ -46,11 +46,11 @@ cd miuix-sample
 # point to your SDK
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties
 
-gradle assembleDebug           # or: gradle wrapper && ./gradlew assembleDebug
+./gradlew assembleDebug
 # output: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The Gradle wrapper JAR is intentionally not committed; run `gradle wrapper --gradle-version 9.8.1` once to generate it.
+Gradle 9.8.1 wrapper is included, so `./gradlew` works out of the box.
 
 ## Version matrix (2026-12)
 
