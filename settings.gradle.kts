@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MiuixDemo"
+rootProject.name = "OpenDtbo"
 include(":app")

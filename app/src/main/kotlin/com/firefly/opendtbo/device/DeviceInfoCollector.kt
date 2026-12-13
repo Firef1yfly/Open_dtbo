@@ -1,4 +1,4 @@
-package top.yukonga.miuix.demo.device
+package com.firefly.opendtbo.device
 
 import android.os.Build
 import java.io.File
@@ -18,6 +18,8 @@ data class DeviceInfo(
     val dtboWritable: String,
     val deviceCodename: String,
     val activePanel: String,
+    /** cmdline 里的原始面板标识（即 dtbo 里的节点名）。 */
+    val panelToken: String,
 ) {
     fun toGroups(): List<Pair<String, List<InfoEntry>>> = listOf(
         "系统" to listOf(
@@ -38,6 +40,9 @@ data class DeviceInfo(
 }
 
 object DeviceInfoCollector {
+
+    /** 以 root 执行命令并返回退出码（-1 表示执行失败）。供刷入流程做存在性判断。 */
+    fun suExitTest(vararg args: String): Int = suExit(*args)
 
     /** Executes a command as root via `su -c "<command>"`. Returns exit code, or -1 on failure. */
     private fun suExit(vararg args: String): Int = try {
@@ -76,7 +81,67 @@ object DeviceInfoCollector {
         ""
     }
 
+    /** 以 root 执行任意命令并返回退出码，供打包/刷入流程复用。 */
+    fun suExitCode(vararg args: String): Int = suExit(*args)
+
     fun isRootAvailable(): Boolean = su("id").contains("uid=0")
+
+    /**
+     * Resolves the dtbo partition node of the current slot, e.g.
+     * `/dev/block/by-name/dtbo` or `/dev/block/by-name/dtbo_a`.
+     */
+    fun dtboNode(): String {
+        val slot = su("getprop", "ro.boot.slot_suffix").ifBlank { "" }
+        return if (slot.isNotBlank() && suExit("test", "-e", "/dev/block/by-name/dtbo$slot") == 0) {
+            "/dev/block/by-name/dtbo$slot"
+        } else {
+            "/dev/block/by-name/dtbo"
+        }
+    }
+
+    /**
+     * Dumps the dtbo partition to [targetFile] as root via `dd`.
+     * Returns the node the dump came from; throws on any failure.
+     */
+    fun dumpDtbo(targetFile: File): String {
+        val node = dtboNode()
+        targetFile.parentFile?.mkdirs()
+        targetFile.delete()
+        // dd into a root-owned staging path, then stream it into the app cache:
+        // the app itself cannot read the block device, and root writing straight
+        // into the app dir would leave a root-owned file behind.
+        val tmp = "/data/local/tmp/dtbo_dump.img"
+        val code = suExit("dd", "if=$node", "of=$tmp")
+        if (code != 0) throw IllegalStateException("dd failed (exit $code)")
+        try {
+            val pull = ProcessBuilder("su", "-c", "cat $tmp").start()
+            val exit = try {
+                pull.inputStream.use { input ->
+                    targetFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                pull.waitFor()
+            } finally {
+                pull.destroy()
+            }
+            if (exit != 0 || !targetFile.exists() || targetFile.length() == 0L) {
+                targetFile.delete()
+                throw IllegalStateException("copy out failed (exit $exit)")
+            }
+        } finally {
+            suExit("rm", "-f", tmp)
+        }
+        return node
+    }
+
+    /**
+     * 从 cmdline 里取原始面板标识，例如 `qcom,mdss_dsi_o10u_42_02_0a_dsc_vid`。
+     * 这个值就是 dtbo 里的节点名，用于在解包结果里精确定位面板。
+     */
+    fun parsePanelToken(cmdline: String): String {
+        val token = Regex("msm_drm\\.dsi_display0=([^\\s]*)").find(cmdline)?.groupValues?.getOrNull(1)
+            ?: return ""
+        return token.substringBefore(':').trim()
+    }
 
     /**
      * Active panel, parsed from the kernel cmdline, e.g.
@@ -131,12 +196,7 @@ object DeviceInfoCollector {
         val dtboWritable: String = if (!rootGranted) {
             "需要 Root 权限"
         } else {
-            val slot = su("getprop", "ro.boot.slot_suffix").ifBlank { "" }
-            val node = if (slot.isNotBlank() && suExit("test", "-e", "/dev/block/by-name/dtbo$slot") == 0) {
-                "/dev/block/by-name/dtbo$slot"
-            } else {
-                "/dev/block/by-name/dtbo"
-            }
+            val node = dtboNode()
             val roOut = su("blockdev", "--getro", node)
             when {
                 roOut == "0" -> "可读写（$node）"
@@ -159,6 +219,7 @@ object DeviceInfoCollector {
             dtboWritable = dtboWritable,
             deviceCodename = codename,
             activePanel = parsePanel(cmdline),
+            panelToken = parsePanelToken(cmdline),
         )
     }
 

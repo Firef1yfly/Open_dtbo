@@ -5,12 +5,12 @@ plugins {
 }
 
 android {
-    namespace = "top.yukonga.miuix.demo"
+    namespace = "com.firefly.opendtbo"
     compileSdk = 37
     compileSdkMinor = 2
 
     defaultConfig {
-        applicationId = "top.yukonga.miuix.demo"
+        applicationId = "com.firefly.opendtbo"
         minSdk = 33
         targetSdk = 37
         versionCode = 2
@@ -51,4 +51,6 @@ dependencies {
     implementation(libs.miuix.preference)
     implementation(libs.miuix.blur)
     implementation(libs.miuix.icons.symbol)
+
+    testImplementation(kotlin("test"))
 }

@@ -1,4 +1,4 @@
-package top.yukonga.miuix.demo
+package com.firefly.opendtbo
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity

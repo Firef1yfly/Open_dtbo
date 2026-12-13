@@ -1,4 +1,4 @@
-package top.yukonga.miuix.demo
+package com.firefly.opendtbo
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +28,7 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.demo.device.DeviceInfo
+import com.firefly.opendtbo.device.DeviceInfo
 
 @Composable
 fun DeviceInfoPage(innerPadding: PaddingValues, isDark: Boolean) {
@@ -53,7 +53,6 @@ fun DeviceInfoPage(innerPadding: PaddingValues, isDark: Boolean) {
             RootStatusCard(
                 rootGranted = if (loading && info == null) null else (info?.rootGranted == true),
                 appVersion = BuildConfig.VERSION_NAME,
-                isDark = isDark,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
@@ -143,7 +142,7 @@ fun SettingsPage(
 object AboutInfo {
     const val GITHUB_USER = "Firef1yfly"
     const val GITHUB_URL = "https://github.com/Firef1yfly"
-    const val REPO_URL = "https://github.com/Firef1yfly/miuix-sample"
+    const val REPO_URL = "https://github.com/Firef1yfly/Open_dtbo"
 
     /** Open-source libraries this app is built on. */
     val libraries: List<Pair<String, String>> = listOf(
@@ -168,7 +167,7 @@ fun AboutPage(innerPadding: PaddingValues) {
         item {
             SmallTitle(text = "应用")
             Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                BasicComponent(title = "名称", summary = "Miuix Demo")
+                BasicComponent(title = "名称", summary = "Open DTBO")
                 BasicComponent(title = "版本", summary = BuildConfig.VERSION_NAME)
             }
         }
@@ -181,8 +180,8 @@ fun AboutPage(innerPadding: PaddingValues) {
                     onClick = { open(AboutInfo.GITHUB_URL) },
                 )
                 ArrowPreference(
-                    title = "示例工程源码",
-                    summary = "github.com/${AboutInfo.GITHUB_USER}/miuix-sample",
+                    title = "项目源码",
+                    summary = "github.com/${AboutInfo.GITHUB_USER}/Open_dtbo",
                     onClick = { open(AboutInfo.REPO_URL) },
                 )
             }
@@ -200,7 +199,7 @@ fun AboutPage(innerPadding: PaddingValues) {
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                SmallTitle(text = "本示例以 Apache-2.0 许可开源")
+                SmallTitle(text = "本项目以 Apache-2.0 许可开源")
             }
         }
     }
