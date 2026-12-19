@@ -81,7 +81,7 @@ import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 private enum class Page(val label: String, val icon: ImageVector) {
     Device("设备信息", MiuixIcons.Symbol.HomeScreen.toImageVector()),
     Screen("屏幕", MiuixIcons.Symbol.ScreenSize.toImageVector()),
-    Battery("电池和充电", MiuixIcons.Symbol.Battery.toImageVector()),
+    Battery("电池和充电（实验性功能）", MiuixIcons.Symbol.Battery.toImageVector()),
     Dtbo("DTBO 分区", MiuixIcons.Symbol.Data.toImageVector()),
     Settings("设置", MiuixIcons.Symbol.Settings.toImageVector()),
 }
@@ -136,19 +136,40 @@ fun MiuixDemoApp() {
     var updateInfo by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var ignoredVersion by remember { mutableStateOf(UpdateChecker.loadIgnoredVersion(context)) }
+    // 首页绿色卡片下的小字：检查更新状态。
+    var updateStatus by remember { mutableStateOf("点击检查更新") }
 
     // 电池页首次点击警告：每次启动 App 第一次进电池页时弹一次。
     var showBatteryWarning by remember { mutableStateOf(false) }
 
-    // Check GitHub for a newer release. On success, prompt unless the user has
-    // explicitly ignored that version. Failures are silent (no network / rate limit).
+    // 检查更新：启动时静默检查，点击卡片时带状态提示。发现新版本且未被忽略则弹窗。
+    suspend fun doCheckUpdate(silent: Boolean) {
+        if (!silent) updateStatus = "正在检查更新…"
+        UpdateChecker.check().fold(
+            onSuccess = { info ->
+                when {
+                    info == null -> {
+                        if (!silent) updateStatus = "已是最新版本"
+                    }
+                    info.version == ignoredVersion -> {
+                        if (!silent) updateStatus = "已忽略该版本（${info.version}）"
+                    }
+                    else -> {
+                        updateInfo = info
+                        updateStatus = "发现新版本 ${info.version}"
+                        showUpdateDialog = true
+                    }
+                }
+            },
+            onFailure = {
+                if (!silent) updateStatus = "检查失败，请检查网络"
+            },
+        )
+    }
+
+    // 启动时静默检查一次（失败不打扰用户）。
     LaunchedEffect(Unit) {
-        UpdateChecker.check().getOrNull()?.let { info ->
-            if (info.version != ignoredVersion) {
-                updateInfo = info
-                showUpdateDialog = true
-            }
-        }
+        doCheckUpdate(silent = true)
     }
 
     val isDark = themeMode.resolveDark(isSystemInDarkTheme())
@@ -232,6 +253,8 @@ fun MiuixDemoApp() {
                             updateInfo = info
                             showUpdateDialog = true
                         },
+                        updateStatus = updateStatus,
+                        onCheckUpdate = { scope.launch { doCheckUpdate(silent = false) } },
                         onBatteryTabClick = {
                             if (!AppState.batteryWarningShown) {
                                 AppState.batteryWarningShown = true
@@ -345,8 +368,8 @@ fun MiuixDemoApp() {
         // 电池页首次进入警告：修改充电/电池节点有风险，先让用户确认。
         WindowDialog(
             show = showBatteryWarning,
-            title = "电池与充电节点警告",
-            summary = "本页可修改电池与充电的底层节点（关机电压、充电电流、温控等）。错误的数值可能导致续航异常、充电停止，甚至无法开机。请确认了解风险，并已备份可供恢复的手段。",
+            title = "电池与充电（实验性功能）风险警告",
+            summary = "这是实验性功能，尚不充分验证。本页直接修改电池与充电的底层节点（关机电压、充电电流、温控等）及 dtbo 设备树，属于系统级写操作。错误的数值可能导致续航异常、充电停止、黑屏或无法开机，且可能失去保修。请务必确认：已了解风险、已备份原厂镜像、已备好救砖手段（fastboot / 9008）。",
             onDismissRequest = { showBatteryWarning = false },
         ) {
             Row(horizontalArrangement = Arrangement.SpaceBetween) {
@@ -454,6 +477,8 @@ private fun MainScreen(
     updateInfo: UpdateChecker.UpdateInfo?,
     ignoredVersion: String?,
     onUpdateClick: (UpdateChecker.UpdateInfo) -> Unit,
+    updateStatus: String,
+    onCheckUpdate: () -> Unit,
     onBatteryTabClick: () -> Unit,
 ) {
     val bar = rememberBarStyle(blurBars)
@@ -522,6 +547,8 @@ private fun MainScreen(
                             updateInfo = updateInfo,
                             ignoredVersion = ignoredVersion,
                             onUpdateClick = onUpdateClick,
+                            updateStatus = updateStatus,
+                            onCheckUpdate = onCheckUpdate,
                         )
                         Page.Screen -> ScreenPage(
                             innerPadding = innerPadding,

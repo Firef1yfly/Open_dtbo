@@ -1,6 +1,7 @@
 package com.firefly.opendtbo
 
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,11 +46,15 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  *
  * @param rootGranted true = 已授权，false = 未授权，null = 仍在检测。
  * @param appVersion 副标题里显示的软件版本。
+ * @param updateStatus 软件版本下方的小字，显示检查更新状态；点击卡片触发检查。
+ * @param onCheckUpdate 点击卡片时触发检查更新。
  */
 @Composable
 fun RootStatusCard(
     rootGranted: Boolean?,
     appVersion: String,
+    updateStatus: String = "",
+    onCheckUpdate: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MiuixTheme.colorScheme
@@ -92,7 +97,11 @@ fun RootStatusCard(
     }
 
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (onCheckUpdate != null) Modifier.clickable { onCheckUpdate() } else Modifier,
+            ),
         colors = CardDefaults.defaultColors(color = container, contentColor = titleColor),
         insideMargin = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
     ) {
@@ -138,6 +147,13 @@ fun RootStatusCard(
                     style = MiuixTheme.textStyles.body2,
                     color = subtitleColor,
                 )
+                if (updateStatus.isNotEmpty()) {
+                    Text(
+                        text = updateStatus,
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = subtitleColor,
+                    )
+                }
             }
         }
     }

@@ -36,6 +36,8 @@ fun DeviceInfoPage(
     updateInfo: UpdateChecker.UpdateInfo?,
     ignoredVersion: String?,
     onUpdateClick: (UpdateChecker.UpdateInfo) -> Unit,
+    updateStatus: String,
+    onCheckUpdate: () -> Unit,
 ) {
     var info by remember { mutableStateOf(AppState.deviceInfo) }
     var loading by remember { mutableStateOf(AppState.deviceInfo == null) }
@@ -58,6 +60,8 @@ fun DeviceInfoPage(
             RootStatusCard(
                 rootGranted = if (loading && info == null) null else (info?.rootGranted == true),
                 appVersion = BuildConfig.VERSION_NAME,
+                updateStatus = updateStatus,
+                onCheckUpdate = onCheckUpdate,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }

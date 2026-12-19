@@ -27,6 +27,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -75,11 +76,28 @@ fun BatteryPage(innerPadding: PaddingValues) {
     ) {
         item(key = "battery_intro") {
             Text(
-                text = "读取电池与充电的关键节点。点击可写项弹窗修改；数值单位为节点原始值（µV / µA / °C×10 等）。",
+                text = "实验性功能 · 读取电池与充电的关键节点。点击可写项弹窗修改；数值单位为节点原始值（µV / µA / °C×10 等）。",
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp),
             )
+        }
+        // 常驻警告条：实验性功能，直接改底层节点有风险。
+        item(key = "battery_warning") {
+            Card(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                colors = CardDefaults.defaultColors(
+                    color = MiuixTheme.colorScheme.errorContainer,
+                    contentColor = MiuixTheme.colorScheme.onErrorContainer,
+                ),
+            ) {
+                Text(
+                    text = "⚠ 实验性功能风险提示：修改底层电池/充电节点或 dtbo 设备树属于系统级写操作，错误数值可能导致无法开机。请备份原厂镜像并备好救砖手段后再操作。",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
         }
         // 关机电压走 dtbo 设备树修改，与 sysfs 节点分开。
         item(key = "shutdown_voltage_title") {
