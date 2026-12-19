@@ -194,8 +194,15 @@ private fun ShutdownVoltageDialog(
     onConfirm: (Long) -> Unit,
 ) {
     var text by remember { mutableStateOf("0x${current.toInt().toString(16).uppercase()}") }
-    val value = text.trim().removePrefix("0x").removePrefix("0X").toLongOrNull(16)
-        ?: text.trim().toLongOrNull()
+    val raw = text.trim()
+    // 解析优先级：0x 十六进制(mV) → 含小数点的伏特值(×1000) → 整数 mV。
+    val value: Long? = when {
+        raw.startsWith("0x", ignoreCase = true) ->
+            raw.removePrefix("0x").removePrefix("0X").toLongOrNull(16)
+        raw.contains('.') ->
+            raw.toDoubleOrNull()?.let { if (it in 0.0..4.294967295) (it * 1000).toLong() else null }
+        else -> raw.toLongOrNull()
+    }
     val valid = value != null && value in 0..0xFFFFFFFFL
     val focusRequester = remember { FocusRequester() }
 
@@ -206,13 +213,13 @@ private fun ShutdownVoltageDialog(
     WindowDialog(
         show = true,
         title = "修改关机电压",
-        summary = "单位为 mV，支持十六进制（0x9c4 = 2500mV = 2.5V）或十进制。三处节点（qcom,shutdown-voltage / vcutoff_sw / vcutoff_fw）会统一改写。",
+        summary = "支持十六进制 mV（0x9c4）、十进制 mV（2500），或带小数点的伏特（2.5）。三处节点（qcom,shutdown-voltage / vcutoff_sw / vcutoff_fw）会统一改写。",
         onDismissRequest = onDismiss,
     ) {
         TextField(
             value = text,
             onValueChange = { text = it },
-            label = "关机电压（mV）",
+            label = "关机电压（mV / V）",
             modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Text,
@@ -225,7 +232,7 @@ private fun ShutdownVoltageDialog(
             text = if (valid) {
                 "十六进制 0x${value!!.toInt().toString(16).uppercase()} · 十进制 $value · ${formatVoltage(value)}"
             } else {
-                "请输入十六进制（0x 开头）或十进制，范围 0x0–0xFFFFFFFF"
+                "支持 0x9c4（十六进制mV）/ 2500（mV）/ 2.5（伏特）"
             },
             style = MiuixTheme.textStyles.footnote1,
             color = if (valid) {
