@@ -137,6 +137,23 @@ fun BatteryPage(innerPadding: PaddingValues) {
                 }
             }
         }
+        // 关机电压卡片下方的开发警告：提示后续编辑功能尚在开发、极不建议使用。
+        item(key = "shutdown_dev_warning") {
+            Card(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                colors = CardDefaults.defaultColors(
+                    color = MiuixTheme.colorScheme.errorContainer,
+                    contentColor = MiuixTheme.colorScheme.onErrorContainer,
+                ),
+            ) {
+                Text(
+                    text = "⚠ 下方功能尚在开发，极不建议使用。相关节点修改未经充分验证，可能导致续航异常、充电故障或无法开机，请谨慎操作。",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+        }
         if (message != null) {
             item(key = "battery_message") {
                 Text(

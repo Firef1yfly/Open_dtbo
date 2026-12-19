@@ -3,6 +3,11 @@ package com.firefly.opendtbo
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Modifier
@@ -40,7 +46,10 @@ import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.firefly.opendtbo.device.DeviceInfoCollector
 import androidx.core.view.WindowCompat
 import kotlinx.serialization.Serializable
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -98,6 +107,9 @@ private sealed interface Route : NavKey {
     @Serializable data object About : Route
     @Serializable data object RefreshRate : Route
     @Serializable data object DtboUnpack : Route
+    @Serializable data object DtboPack : Route
+    @Serializable data object DtboPackMenu : Route
+    @Serializable data class DtboBackupDetail(val record: com.firefly.opendtbo.device.BackupRecord) : Route
 }
 
 @Composable
@@ -114,17 +126,7 @@ fun MiuixDemoApp() {
         ThemeController(colorSchemeMode = themeMode.colorSchemeMode)
     }
 
-    // Screen tab: confirm dialog before reading the dtbo partition.
-    var showDtboDialog by remember { mutableStateOf(false) }
-    var dumping by remember { mutableStateOf(false) }
-    var dumpError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-
-    // Ask once per app launch, right after the UI appears: the partition is
-    // sensitive, so the user consents before anything is read.
-    LaunchedEffect(Unit) {
-        if (!AppState.dtboPromptAnswered) showDtboDialog = true
-    }
 
     var blurBars by remember { mutableStateOf(AppSettings.loadBarBlur(context)) }
     var predictiveBackEnabled by remember {
@@ -142,6 +144,11 @@ fun MiuixDemoApp() {
     // 电池页首次点击警告：每次启动 App 第一次进电池页时弹一次。
     var showBatteryWarning by remember { mutableStateOf(false) }
 
+    // 欢迎流程：首次安装、首次启动新版本、或 root 失效时显示一次。
+    // 条件基于持久化记录，欢迎未完成时抑制检查更新自动弹窗。
+    var welcomeDone by remember { mutableStateOf(false) }
+    var welcomeChecked by remember { mutableStateOf(false) }
+
     // 检查更新：启动时静默检查，点击卡片时带状态提示。发现新版本且未被忽略则弹窗。
     suspend fun doCheckUpdate(silent: Boolean) {
         if (!silent) updateStatus = "正在检查更新…"
@@ -157,7 +164,7 @@ fun MiuixDemoApp() {
                     else -> {
                         updateInfo = info
                         updateStatus = "发现新版本 ${info.version}"
-                        showUpdateDialog = true
+                        if (welcomeDone) showUpdateDialog = true
                     }
                 }
             },
@@ -165,6 +172,17 @@ fun MiuixDemoApp() {
                 if (!silent) updateStatus = "检查失败，请检查网络"
             },
         )
+    }
+
+    // 决定是否需要显示欢迎流程：首次安装、首次启动本版本、或 root 失效且未确认只读。
+    LaunchedEffect(Unit) {
+        val version = BuildConfig.VERSION_NAME
+        val doneVersion = AppSettings.loadWelcomeVersion(context)
+        val rootOk = withContext(Dispatchers.IO) { DeviceInfoCollector.isRootAvailable() }
+        val ackVersion = AppSettings.loadReadonlyAckVersion(context)
+        val needWelcome = doneVersion != version || (!rootOk && ackVersion != version)
+        welcomeDone = !needWelcome
+        welcomeChecked = true
     }
 
     // 启动时静默检查一次（失败不打扰用户）。
@@ -230,6 +248,7 @@ fun MiuixDemoApp() {
                         onPageChange = { currentPage = it },
                         onOpenRefreshRate = { navController.push(Route.RefreshRate) },
                         onOpenUnpack = { navController.push(Route.DtboUnpack) },
+                        onOpenPack = { navController.push(Route.DtboPack) },
                         onShowAbout = { navController.push(Route.About) },
                         isDark = isDark,
                         themeMode = themeMode,
@@ -280,6 +299,46 @@ fun MiuixDemoApp() {
                         blurBars = blurBars,
                     ) { padding -> DtboUnpackPage(innerPadding = padding) }
                 }
+                entry<Route.DtboPack> {
+                    SubScreen(
+                        title = "DTBO分区管理",
+                        onBack = { navController.pop() },
+                        blurBars = blurBars,
+                    ) { padding ->
+                        DtboPackPage(
+                            innerPadding = padding,
+                            onOpenMenu = { navController.push(Route.DtboPackMenu) },
+                            onOpenBackupDetail = { record ->
+                                navController.push(Route.DtboBackupDetail(record))
+                            },
+                        )
+                    }
+                }
+                entry<Route.DtboBackupDetail> { entry ->
+                    SubScreen(
+                        title = "备份详情",
+                        onBack = { navController.pop() },
+                        blurBars = blurBars,
+                    ) { padding ->
+                        DtboBackupDetailPage(
+                            innerPadding = padding,
+                            record = entry.record,
+                        )
+                    }
+                }
+                entry<Route.DtboPackMenu> {
+                    SubScreen(
+                        title = "打包 dtbo 镜像",
+                        onBack = { navController.pop() },
+                        blurBars = blurBars,
+                    ) { padding ->
+                        DtboPackMenuPage(
+                            innerPadding = padding,
+                            panelToken = AppState.deviceInfo?.panelToken,
+                            onBack = { navController.pop() },
+                        )
+                    }
+                }
             }
         }
         if (navBackOwner != null) {
@@ -299,70 +358,6 @@ fun MiuixDemoApp() {
         // Back on the tab host returns to the first tab instead of exiting.
         BackHandler(enabled = backStack.size == 1 && currentPage != Page.Device) {
             currentPage = Page.Device
-        }
-
-        // 首次启动弹一次：读取 dtbo 需要 Root 权限，先征得同意。
-        // 之后的重新读取在「DTBO 分区」页内手动触发。
-        WindowDialog(
-            show = showDtboDialog,
-            title = "读取 dtbo 分区",
-            summary = "将使用 Root 权限把 dtbo 分区读取到应用缓存目录（tmp）并解析。之后可在「DTBO 分区」页手动重新读取。",
-            onDismissRequest = {
-                if (!dumping) {
-                    showDtboDialog = false
-                    AppState.dtboPromptAnswered = true
-                }
-            },
-        ) {
-            if (dumpError != null) {
-                Text(
-                    text = dumpError!!,
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.error,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                )
-            }
-            // Miuix 对话框动作区：两枚等宽 TextButton，确定键用主色。
-            Row(horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(
-                    text = "取消",
-                    onClick = {
-                        if (!dumping) {
-                            showDtboDialog = false
-                            AppState.dtboPromptAnswered = true
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    enabled = !dumping,
-                )
-                Spacer(Modifier.width(20.dp))
-                TextButton(
-                    text = if (dumping) "读取中…" else "确认读取",
-                    onClick = {
-                        if (dumping) return@TextButton
-                        dumping = true
-                        dumpError = null
-                        scope.launch {
-                            AppState.readDtbo(context).fold(
-                                onSuccess = {
-                                    dumping = false
-                                    AppState.dtboPromptAnswered = true
-                                    showDtboDialog = false
-                                    currentPage = Page.Dtbo
-                                },
-                                onFailure = { e ->
-                                    dumping = false
-                                    AppState.dtboPromptAnswered = true
-                                    dumpError = "读取失败：${e.message ?: "未知错误"}（需要 Root 权限）"
-                                },
-                            )
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    enabled = !dumping,
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
-            }
         }
 
         // 电池页首次进入警告：修改充电/电池节点有风险，先让用户确认。
@@ -428,6 +423,23 @@ fun MiuixDemoApp() {
                 }
             }
         }
+
+        // 欢迎流程覆盖层：需要显示时走欢迎/协议/自检/快照流程，完成后淡出进入主界面。
+        AnimatedVisibility(
+            visible = welcomeChecked && !welcomeDone,
+            exit = fadeOut(animationSpec = tween(360)) +
+                scaleOut(targetScale = 0.96f, animationSpec = tween(360)),
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                WelcomePage { previewOnly ->
+                    val version = BuildConfig.VERSION_NAME
+                    AppSettings.saveWelcomeVersion(context, version)
+                    AppState.previewOnly = previewOnly
+                    if (previewOnly) AppSettings.saveReadonlyAckVersion(context, version)
+                    welcomeDone = true
+                }
+            }
+        }
     }
 }
 
@@ -466,6 +478,7 @@ private fun MainScreen(
     onPageChange: (Page) -> Unit,
     onOpenRefreshRate: () -> Unit,
     onOpenUnpack: () -> Unit,
+    onOpenPack: () -> Unit,
     onShowAbout: () -> Unit,
     isDark: Boolean,
     themeMode: AppThemeMode,
@@ -524,6 +537,30 @@ private fun MainScreen(
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
                 .background(MiuixTheme.colorScheme.surface),
         ) {
+            // 只读预览模式提示：自检未通过时以「仅预览」进入，禁用所有修改/刷入操作。
+            if (AppState.previewOnly) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(top = 8.dp)
+                        .align(Alignment.TopCenter),
+                ) {
+                    top.yukonga.miuix.kmp.basic.Card(
+                        colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(
+                            color = MiuixTheme.colorScheme.errorContainer,
+                            contentColor = MiuixTheme.colorScheme.onErrorContainer,
+                        ),
+                    ) {
+                        Text(
+                            text = "只读预览模式：修改、刷入与备份操作已禁用",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+            }
             AnimatedContent(
                 targetState = currentPage,
                 transitionSpec = PageTransitions.spec { initial, target ->
@@ -558,7 +595,7 @@ private fun MainScreen(
                         Page.Dtbo -> DtboPage(
                             innerPadding = innerPadding,
                             onOpenUnpack = onOpenUnpack,
-                            panelToken = AppState.deviceInfo?.panelToken,
+                            onOpenPack = onOpenPack,
                         )
                         Page.Settings -> SettingsPage(
                             innerPadding = innerPadding,

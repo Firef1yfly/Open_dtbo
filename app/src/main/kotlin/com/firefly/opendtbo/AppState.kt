@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.firefly.opendtbo.device.AvbInfo
 import com.firefly.opendtbo.device.BatteryCollector
+import com.firefly.opendtbo.device.DtboBackupManager
 import com.firefly.opendtbo.device.BatteryNode
 import com.firefly.opendtbo.device.DeviceInfo
 import com.firefly.opendtbo.device.DeviceInfoCollector
@@ -67,6 +68,12 @@ object AppState {
     /** 首次进入电池页点击前是否弹过警告（进程内，每次启动重置）。 */
     var batteryWarningShown: Boolean by mutableStateOf(false)
 
+    /**
+     * 只读预览模式：欢迎自检未通过时选择「仅预览」进入。
+     * 此模式下禁用所有会修改设备分区或节点的操作，仅保留查看。
+     */
+    var previewOnly: Boolean by mutableStateOf(false)
+
     /** 采集电池/充电节点（IO 线程），可选强制刷新。 */
     suspend fun ensureBatteryGroups(force: Boolean = false): List<BatteryCollector.Group> {
         if (!force && batteryGroups != null) return batteryGroups!!
@@ -75,9 +82,11 @@ object AppState {
         return fresh
     }
 
-    /** 写入一个电池/充电节点（IO 线程）。 */
-    suspend fun writeBatteryNode(node: BatteryNode, value: String): Boolean =
-        withContext(Dispatchers.IO) { BatteryCollector.write(node, value) }
+    /** 写入一个电池/充电节点（IO 线程）。只读预览模式禁止写入。 */
+    suspend fun writeBatteryNode(node: BatteryNode, value: String): Boolean {
+        if (previewOnly) return false
+        return withContext(Dispatchers.IO) { BatteryCollector.write(node, value) }
+    }
 
     suspend fun ensureDeviceInfo(appVersion: String): DeviceInfo {
         deviceInfo?.let { return it }
@@ -107,6 +116,8 @@ object AppState {
                 val extractDir = File(appContext.cacheDir, "tmp/dtbo")
                 val table = DtboParser.parse(image, extractDir)
                 val tuning = DtboEditor.read(image, deviceInfo?.panelToken)
+                // 首次读取时自动保存一份原版（官方）备份，供后续恢复；只读预览模式跳过。
+                if (!previewOnly) DtboBackupManager.ensureOfficial(appContext)
                 withContext(Dispatchers.Main) {
                     dtboDump = DtboDumpInfo(node, image.absolutePath, image.length())
                     dtboTable = table
@@ -146,18 +157,68 @@ object AppState {
         }
     }
 
-    /** 刷入最近一次打包产物。 */
-    suspend fun flashDtbo(context: Context): Result<FlashResult> {
+    /** 刷入指定镜像文件到槽位（回滚 / 打包刷入共用）；slot null 自动用当前槽。 */
+    suspend fun flashImage(context: Context, image: File, slot: String? = null): Result<FlashResult> {
+        if (previewOnly) return Result.failure(IllegalStateException("只读预览模式禁止刷入分区"))
         val appContext = context.applicationContext
-        val packed = packedImage
-            ?: return Result.failure(IllegalStateException("还没有打包产物"))
         val result = withContext(Dispatchers.IO) {
-            DtboFlasher.flash(File(packed.output), File(appContext.filesDir, "dtbo_backup"))
+            DtboFlasher.flash(
+                image = image,
+                backupDir = File(appContext.filesDir, "dtbo_backup"),
+                slot = slot,
+            )
         }
         // 刷入成功后分区内容已变，重新读一遍让界面与实际一致。
         if (result.isSuccess) readDtbo(context)
         return result
     }
+
+    /** 刷入最近一次打包产物；slot 为 "a"/"b" 时写指定槽位，null 自动用当前槽。 */
+    suspend fun flashDtbo(context: Context, slot: String? = null): Result<FlashResult> {
+        val packed = packedImage
+            ?: return Result.failure(IllegalStateException("还没有打包产物"))
+        return flashImage(context, File(packed.output), slot)
+    }
+
+    /** 回滚到指定历史备份；slot null 自动用当前槽。 */
+    suspend fun rollbackBackup(context: Context, record: com.firefly.opendtbo.device.BackupRecord, slot: String? = null): Result<FlashResult> {
+        val file = com.firefly.opendtbo.device.DtboBackupManager.file(context, record)
+        if (!file.exists()) return Result.failure(IllegalStateException("备份文件不存在"))
+        return flashImage(context, file, slot)
+    }
+
+    /**
+     * 把打包产物导出到 Downloads 目录，返回目标路径。
+     */
+    suspend fun exportPackedImage(context: Context): Result<String> {
+        val packed = packedImage
+            ?: return Result.failure(IllegalStateException("还没有打包产物"))
+        return withContext(Dispatchers.IO) {
+            try {
+                val dir = android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_DOWNLOADS,
+                )
+                dir.mkdirs()
+                val out = File(dir, "dtbo_patched_${System.currentTimeMillis()}.img")
+                File(packed.output).copyTo(out, overwrite = true)
+                Result.success(out.absolutePath)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+
+    /** 主动备份当前 dtbo 分区，附带名称与当时的改动项目。只读预览模式禁止备份。 */
+    suspend fun createBackup(context: Context, name: String, changes: String): Result<com.firefly.opendtbo.device.BackupRecord> {
+        if (previewOnly) return Result.failure(IllegalStateException("只读预览模式禁止备份"))
+        return withContext(Dispatchers.IO) {
+            DtboBackupManager.backup(context.applicationContext, name, changes)
+        }
+    }
+
+    /** 读取所有 DTBO 备份。 */
+    suspend fun listBackups(context: Context) =
+        withContext(Dispatchers.IO) { DtboBackupManager.list(context.applicationContext) }
 }
 
 internal fun formatBytes(bytes: Long): String = when {

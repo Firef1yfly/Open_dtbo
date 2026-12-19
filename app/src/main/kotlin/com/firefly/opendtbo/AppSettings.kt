@@ -10,6 +10,8 @@ object AppSettings {
     private const val PREF_NAME = "miuix_demo_prefs"
     private const val KEY_PREDICTIVE_BACK = "predictive_back_enabled"
     private const val KEY_BAR_BLUR = "bar_blur_enabled"
+    private const val KEY_WELCOME_VERSION = "welcome_done_version"
+    private const val KEY_READONLY_ACK_VERSION = "readonly_ack_version"
 
     /**
      * Whether the in-app predictive back gesture (progress-tracking return from
@@ -38,6 +40,30 @@ object AppSettings {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_BAR_BLUR, enabled)
+            .apply()
+    }
+
+    /** 上次完成欢迎流程时所处的版本号；空表示从未完成。 */
+    fun loadWelcomeVersion(context: Context): String =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_WELCOME_VERSION, "") ?: ""
+
+    fun saveWelcomeVersion(context: Context, version: String) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_WELCOME_VERSION, version)
+            .apply()
+    }
+
+    /** 已确认以只读模式跳过欢迎流程的版本号（root 失效时）。 */
+    fun loadReadonlyAckVersion(context: Context): String =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_READONLY_ACK_VERSION, "") ?: ""
+
+    fun saveReadonlyAckVersion(context: Context, version: String) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_READONLY_ACK_VERSION, version)
             .apply()
     }
 }

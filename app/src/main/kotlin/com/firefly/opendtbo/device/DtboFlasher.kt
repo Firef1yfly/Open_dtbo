@@ -22,13 +22,18 @@ object DtboFlasher {
     /**
      * @param image 待刷入的镜像。
      * @param backupDir 备份目录，用于保存刷入前的分区内容。
+     * @param slot 目标槽位 "a" / "b"；null 表示自动用当前槽。
      */
-    fun flash(image: File, backupDir: File): Result<FlashResult> {
+    fun flash(image: File, backupDir: File, slot: String? = null): Result<FlashResult> {
         if (!image.isFile || image.length() == 0L) {
             return Result.failure(IllegalArgumentException("待刷入的镜像不存在或为空"))
         }
         val node = try {
-            DeviceInfoCollector.dtboNode()
+            if (slot == "a" || slot == "b") {
+                "/dev/block/by-name/dtbo_$slot"
+            } else {
+                DeviceInfoCollector.dtboNode()
+            }
         } catch (e: Exception) {
             return Result.failure(e)
         }

@@ -40,7 +40,7 @@ object BatteryCollector {
                 "/sys/class/power_supply/battery/voltage_now",
                 "/sys/class/power_supply/bms/voltage_now",
             ),
-            hint = "电池当前电压，单位微伏（µV）", range = 1L..30_000_000L,
+            hint = "电池当前电压（实时状态，只读），单位微伏（µV）", range = 1L..30_000_000L, readOnly = true,
         ),
         NodeSpec(
             key = "voltage_min_design", label = "设计最低电压", unit = "µV",
@@ -70,7 +70,7 @@ object BatteryCollector {
                 "/sys/class/power_supply/battery/capacity",
                 "/sys/class/power_supply/bms/capacity",
             ),
-            hint = "当前电量百分比", range = 0L..100L,
+            hint = "当前电量百分比（实时状态，只读）", range = 0L..100L, readOnly = true,
         ),
         NodeSpec(
             key = "temp", label = "电池温度", unit = "°C×10",
@@ -78,7 +78,7 @@ object BatteryCollector {
                 "/sys/class/power_supply/battery/temp",
                 "/sys/class/power_supply/bms/temp",
             ),
-            hint = "电池温度，通常是摄氏度 ×10", range = -400L..1000L,
+            hint = "电池温度（实时状态，只读），通常是摄氏度 ×10", range = -400L..1000L, readOnly = true,
         ),
         NodeSpec(
             key = "health", label = "电池健康", unit = "",
@@ -86,7 +86,7 @@ object BatteryCollector {
                 "/sys/class/power_supply/battery/health",
                 "/sys/class/power_supply/bms/health",
             ),
-            hint = "电池健康状态（字符串），文本类节点只读展示", range = 0L..1L, textNode = true,
+            hint = "电池健康状态（字符串，只读）", range = 0L..1L, readOnly = true, textNode = true,
         ),
     )
 
@@ -98,7 +98,7 @@ object BatteryCollector {
                 "/sys/class/power_supply/battery/current_now",
                 "/sys/class/power_supply/bms/current_now",
             ),
-            hint = "即时电流，单位 µA（放电时常为负）", range = -20_000_000L..20_000_000L,
+            hint = "即时电流（实时状态，只读），单位 µA（放电时常为负）", range = -20_000_000L..20_000_000L, readOnly = true,
         ),
         NodeSpec(
             key = "input_current_limit", label = "输入电流限制", unit = "µA",
@@ -130,7 +130,7 @@ object BatteryCollector {
                 "/sys/class/power_supply/battery/power_now",
                 "/sys/class/power_supply/battery/charge_power",
             ),
-            hint = "即时充电功率，单位 µW", range = 0L..100_000_000L,
+            hint = "即时充电功率（实时状态，只读），单位 µW", range = 0L..100_000_000L, readOnly = true,
         ),
         NodeSpec(
             key = "charge_temp", label = "充电温控", unit = "°C×10",
@@ -157,6 +157,8 @@ object BatteryCollector {
         val paths: List<String>,
         val hint: String,
         val range: LongRange,
+        /** 实时状态/测量值，只读展示，不允许修改。 */
+        val readOnly: Boolean = false,
         val textNode: Boolean = false,
     )
 
@@ -176,7 +178,8 @@ object BatteryCollector {
     private fun readNode(spec: NodeSpec): BatteryNode {
         val path = resolve(spec)
         val value = path?.let { su("cat", it) }.orEmpty()
-        val writable = path != null && !spec.textNode && suExit("test", "-w", path!!) == 0
+        val writable = path != null && !spec.readOnly && !spec.textNode &&
+            suExit("test", "-w", path!!) == 0
         return BatteryNode(
             key = spec.key,
             label = spec.label,
