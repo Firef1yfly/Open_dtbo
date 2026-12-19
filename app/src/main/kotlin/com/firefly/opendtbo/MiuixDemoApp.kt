@@ -134,18 +134,19 @@ fun MiuixDemoApp() {
     }
 
     // Update check: fetch the latest GitHub release, prompt only when it is newer
-    // than the running version and the user has not ignored that version.
+    // than the running version and the user has not ignored it in this session.
+    // 忽略只在本次进程生效，下次进入应用对新版本仍会再次提示。
     var updateInfo by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
-    var ignoredVersion by remember { mutableStateOf(UpdateChecker.loadIgnoredVersion(context)) }
+    var ignoredVersion by remember { mutableStateOf<String?>(null) }
     // 首页绿色卡片下的小字：检查更新状态。
     var updateStatus by remember { mutableStateOf("点击检查更新") }
 
     // 电池页首次点击警告：每次启动 App 第一次进电池页时弹一次。
     var showBatteryWarning by remember { mutableStateOf(false) }
 
-    // 欢迎流程：首次安装、首次启动新版本、或 root 失效时显示一次。
-    // 条件基于持久化记录，欢迎未完成时抑制检查更新自动弹窗。
+    // 欢迎流程：首次安装、首次从无欢迎页的版本升级、或 root 失效时显示一次。
+    // 后续版本升级不再弹；条件基于持久化记录，欢迎未完成时抑制检查更新自动弹窗。
     var welcomeDone by remember { mutableStateOf(false) }
     var welcomeChecked by remember { mutableStateOf(false) }
 
@@ -174,13 +175,14 @@ fun MiuixDemoApp() {
         )
     }
 
-    // 决定是否需要显示欢迎流程：首次安装、首次启动本版本、或 root 失效且未确认只读。
+    // 决定是否需要显示欢迎流程：没有完成记录（首次安装 / 首次从无欢迎页版本升级），
+    // 或 root 失效且本版本未确认只读。后续版本升级因已有完成记录不再弹。
     LaunchedEffect(Unit) {
         val version = BuildConfig.VERSION_NAME
         val doneVersion = AppSettings.loadWelcomeVersion(context)
         val rootOk = withContext(Dispatchers.IO) { DeviceInfoCollector.isRootAvailable() }
         val ackVersion = AppSettings.loadReadonlyAckVersion(context)
-        val needWelcome = doneVersion != version || (!rootOk && ackVersion != version)
+        val needWelcome = doneVersion.isBlank() || (!rootOk && ackVersion != version)
         welcomeDone = !needWelcome
         welcomeChecked = true
     }
@@ -194,8 +196,10 @@ fun MiuixDemoApp() {
         AppState.readDtbo(context)
     }
 
-    // 启动时静默检查一次（失败不打扰用户）。
+    // 启动时静默检查一次（失败不打扰用户）。忽略改为仅本次进程生效，
+    // 先清掉旧版本持久化保存的忽略记录，避免升级后仍被旧值压制提示。
     LaunchedEffect(Unit) {
+        UpdateChecker.clearLegacyIgnoredVersion(context)
         doCheckUpdate(silent = true)
     }
 
@@ -414,7 +418,6 @@ fun MiuixDemoApp() {
                         text = "忽略",
                         onClick = {
                             ignoredVersion = info.version
-                            UpdateChecker.saveIgnoredVersion(context, info.version)
                             showUpdateDialog = false
                         },
                         modifier = Modifier.weight(1f),

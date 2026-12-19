@@ -22,7 +22,7 @@ import java.net.URL
  * title and release notes. The REST API is kept as a fallback.
  *
  * Nothing here mutates global state; the UI layer decides whether to show a
- * prompt based on [isNewer] and the persisted "ignored version".
+ * prompt based on [isNewer] and a session-local ignored version.
  */
 object UpdateChecker {
     private const val ATOM_FEED = "https://github.com/Firef1yfly/Open_dtbo/releases.atom"
@@ -161,19 +161,13 @@ object UpdateChecker {
     private fun parse(version: String): List<Int> =
         version.trim().removePrefix("v").split('.').mapNotNull { it.toIntOrNull() }
 
-    /** Version the user chose to ignore; null means nothing ignored. */
-    fun loadIgnoredVersion(context: Context): String? =
+    /**
+     * 清除旧版本持久化保存的「忽略版本号」。忽略现已改为仅本次进程生效，
+     * 这里清掉历史遗留值，避免升级后仍被旧记录压制更新提示。
+     */
+    fun clearLegacyIgnoredVersion(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_IGNORED_VERSION, null)
-
-    fun saveIgnoredVersion(context: Context, version: String?) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .apply {
-                if (version == null) remove(KEY_IGNORED_VERSION)
-                else putString(KEY_IGNORED_VERSION, version)
-            }
-            .apply()
+            .edit().remove(KEY_IGNORED_VERSION).apply()
     }
 
     /** Open the release page (or direct APK link) in a browser. */
