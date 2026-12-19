@@ -37,6 +37,16 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 import com.firefly.opendtbo.device.BatteryCollector
 import com.firefly.opendtbo.device.BatteryNode
 
+/** 把电压原始值同时显示为十六进制与十进制（微伏 / 毫伏）。 */
+private fun formatVoltage(value: Long): String {
+    val hex = "0x${value.toInt().toString(16).uppercase()}"
+    return when {
+        value >= 1_000_000L -> "$hex / ${value / 1_000_000}V"
+        value >= 1_000L -> "$hex / ${value / 1000}mV"
+        else -> "$hex / ${value}μV"
+    }
+}
+
 /**
  * 电池和充电页：读取电池/充电关键 sysfs 节点，点击可写节点弹窗修改。
  *
@@ -71,7 +81,7 @@ fun BatteryPage(innerPadding: PaddingValues) {
                 modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp),
             )
         }
-        // 关机电压走 dtbo 设备树修改（图中方案），与 sysfs 节点分开。
+        // 关机电压走 dtbo 设备树修改，与 sysfs 节点分开。
         item(key = "shutdown_voltage_title") {
             SmallTitle(text = "关机电压（dtbo）")
         }
@@ -82,21 +92,21 @@ fun BatteryPage(innerPadding: PaddingValues) {
                     ArrowPreference(
                         title = "关机电压",
                         summary = if (shutdownPatch != null) {
-                            "0x${shutdownPatch.toInt().toString(16).uppercase()} → 待打包刷入"
+                            "${formatVoltage(shutdownPatch)} → 待打包刷入"
                         } else {
-                            "0x${primary!!.value.toInt().toString(16).uppercase()} (${primary.value} μV)"
+                            formatVoltage(primary!!.value)
                         },
                         onClick = { editingShutdown = true },
                     )
                     shutdown.props.forEach { prop ->
                         BasicComponent(
                             title = prop.name,
-                            summary = "0x${prop.value.toInt().toString(16).uppercase()} · ${prop.node}",
+                            summary = "${formatVoltage(prop.value)} · ${prop.node}",
                         )
                     }
                     Text(
                         text = "关机电压在 dtbo 设备树里（qcom,shutdown-voltage / vcutoff_sw / vcutoff_fw）。" +
-                            "修改后请到「DTBO 分区」页打包并刷入才生效。图中方案把三处统一拉低到 0x9c4（2.5V）。",
+                            "修改后请到「DTBO 分区」页打包并刷入才生效。",
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -169,7 +179,7 @@ fun BatteryPage(innerPadding: PaddingValues) {
             onDismiss = { editingShutdown = false },
             onConfirm = { value ->
                 AppState.panelPatch = AppState.panelPatch.copy(shutdownVoltage = value)
-                message = "关机电压已设为 0x${value.toInt().toString(16).uppercase()}，请到「DTBO 分区」页打包并刷入"
+                message = "关机电压已设为 ${formatVoltage(value)}，请到「DTBO 分区」页打包并刷入"
                 editingShutdown = false
             },
         )
@@ -213,9 +223,9 @@ private fun ShutdownVoltageDialog(
         )
         Text(
             text = if (valid) {
-                "≈ ${value!! / 1000} mV · 0x${value.toInt().toString(16).uppercase()}"
+                "十六进制 0x${value!!.toInt().toString(16).uppercase()} · 十进制 $value · ${formatVoltage(value)}"
             } else {
-                "请输入 0x0–0xFFFFFFFF 范围内的值"
+                "请输入十六进制（0x 开头）或十进制，范围 0x0–0xFFFFFFFF"
             },
             style = MiuixTheme.textStyles.footnote1,
             color = if (valid) {

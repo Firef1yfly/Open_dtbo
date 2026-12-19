@@ -93,9 +93,8 @@ object DtboEditor {
     private const val PROP_HEIGHT = "qcom,mdss-dsi-panel-height"
     private const val PROP_PANEL_NAME = "qcom,mdss-dsi-panel-name"
 
-    // 关机电压相关属性（图中 OS3.30x 的解法）：
-    // mca_qcom_subpmic_proxy 的 qcom,shutdown-voltage 与 strategy-fg 的
-    // vcutoff_sw / vcutoff_fw，统一拉低到 0x9c4（2.5V）。
+    // 关机电压相关属性：电源管理节点 mca_qcom_subpmic_proxy 的
+    // qcom,shutdown-voltage，以及电量计 strategy-fg 的 vcutoff_sw / vcutoff_fw。
     private val SHUTDOWN_VOLTAGE_PROPS = listOf(
         "qcom,shutdown-voltage",
         "vcutoff_sw",
