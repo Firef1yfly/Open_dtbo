@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -150,6 +151,9 @@ fun MiuixDemoApp() {
     var welcomeDone by remember { mutableStateOf(false) }
     var welcomeChecked by remember { mutableStateOf(false) }
 
+    // 只读模式下「重新检测 Root」的结果提示（是否已恢复写权限）。
+    var rootRecheckResult by remember { mutableStateOf<String?>(null) }
+
     // 检查更新：启动时静默检查，点击卡片时带状态提示。发现新版本且未被忽略则弹窗。
     suspend fun doCheckUpdate(silent: Boolean) {
         if (!silent) updateStatus = "正在检查更新…"
@@ -175,8 +179,11 @@ fun MiuixDemoApp() {
         )
     }
 
-    // 决定是否需要显示欢迎流程：没有完成记录（首次安装 / 首次从无欢迎页版本升级），
-    // 或 root 失效且本版本未确认只读。后续版本升级因已有完成记录不再弹。
+    // 决定是否需要显示欢迎流程，并据此恢复只读状态（两者共用同一次 root 检测）：
+    // - 没有完成记录（首次安装 / 首次从无欢迎页版本升级）→ 弹欢迎页；
+    // - root 失效且本版本未确认只读 → 弹欢迎页（用户可选「仅预览」）；
+    // - root 已恢复 → 即使历史确认过只读也必须解除，避免授予 root 后仍卡在只读。
+    // 后续版本升级因已有完成记录不再弹。
     LaunchedEffect(Unit) {
         val version = BuildConfig.VERSION_NAME
         val doneVersion = AppSettings.loadWelcomeVersion(context)
@@ -184,14 +191,19 @@ fun MiuixDemoApp() {
         val ackVersion = AppSettings.loadReadonlyAckVersion(context)
         val needWelcome = doneVersion.isBlank() || (!rootOk && ackVersion != version)
         welcomeDone = !needWelcome
+        // 只读只在「确实无 root」时保持；root 恢复后清除标记并解除只读。
+        if (!rootOk && ackVersion == version) {
+            AppState.previewOnly = true
+        } else {
+            AppState.previewOnly = false
+            if (ackVersion == version) AppSettings.clearReadonlyAckVersion(context)
+        }
         welcomeChecked = true
     }
 
     // 启动时静默读取 dtbo 分区到运行内存：先采集设备信息（需要 panelToken 定位面板），
     // 再读取分区、解析表项/面板参数/关机电压/AVB，全程不落盘、不弹窗。
     LaunchedEffect(Unit) {
-        // 先恢复只读预览状态：用户在本版本确认过「仅预览」后，静默读取不应创建官方备份。
-        AppState.previewOnly = AppSettings.loadReadonlyAckVersion(context) == BuildConfig.VERSION_NAME
         AppState.ensureDeviceInfo(BuildConfig.VERSION_NAME)
         AppState.readDtbo(context)
     }
@@ -201,6 +213,22 @@ fun MiuixDemoApp() {
     LaunchedEffect(Unit) {
         UpdateChecker.clearLegacyIgnoredVersion(context)
         doCheckUpdate(silent = true)
+    }
+
+    // 只读模式下重新检测 Root：已授予则清除只读标记，解除对所有写操作的限制。
+    fun recheckRoot() {
+        scope.launch {
+            val rootOk = withContext(Dispatchers.IO) { DeviceInfoCollector.isRootAvailable() }
+            if (rootOk) {
+                AppState.previewOnly = false
+                AppSettings.clearReadonlyAckVersion(context)
+                rootRecheckResult = "已检测到 Root 权限，读写功能已恢复"
+                // root 恢复后镜像可写，重新静默读取以便创建官方备份。
+                AppState.readDtbo(context)
+            } else {
+                rootRecheckResult = "仍未获取到 Root 权限，请在 Root 管理器中授予后重试"
+            }
+        }
     }
 
     val isDark = themeMode.resolveDark(isSystemInDarkTheme())
@@ -293,6 +321,8 @@ fun MiuixDemoApp() {
                                 showBatteryWarning = true
                             }
                         },
+                        rootRecheckResult = rootRecheckResult,
+                        onRecheckRoot = ::recheckRoot,
                     )
                 }
                 entry<Route.RefreshRate> {
@@ -505,6 +535,8 @@ private fun MainScreen(
     updateStatus: String,
     onCheckUpdate: () -> Unit,
     onBatteryTabClick: () -> Unit,
+    rootRecheckResult: String?,
+    onRecheckRoot: () -> Unit,
 ) {
     val bar = rememberBarStyle(blurBars)
     val scrollBehavior = key(currentPage) { MiuixScrollBehavior() }
@@ -550,6 +582,7 @@ private fun MainScreen(
                 .background(MiuixTheme.colorScheme.surface),
         ) {
             // 只读预览模式提示：自检未通过时以「仅预览」进入，禁用所有修改/刷入操作。
+            // 提供「重新检测 Root」入口：授予 Root 后无需清除数据即可恢复写权限。
             if (AppState.previewOnly) {
                 Box(
                     modifier = Modifier
@@ -564,12 +597,28 @@ private fun MainScreen(
                             contentColor = MiuixTheme.colorScheme.onErrorContainer,
                         ),
                     ) {
-                        Text(
-                            text = "只读预览模式：修改、刷入与备份操作已禁用",
-                            style = MiuixTheme.textStyles.body2,
-                            color = MiuixTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        )
+                        Column {
+                            Text(
+                                text = "只读预览模式：修改、刷入与备份操作已禁用",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp),
+                            )
+                            rootRecheckResult?.let { result ->
+                                Text(
+                                    text = result,
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
+                                )
+                            }
+                            TextButton(
+                                text = "重新检测 Root",
+                                onClick = onRecheckRoot,
+                                modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp),
+                                colors = ButtonDefaults.textButtonColorsPrimary(),
+                            )
+                        }
                     }
                 }
             }

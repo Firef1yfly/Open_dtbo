@@ -66,4 +66,12 @@ object AppSettings {
             .putString(KEY_READONLY_ACK_VERSION, version)
             .apply()
     }
+
+    /** 清除只读确认标记：root 恢复、重新获得写权限时调用。 */
+    fun clearReadonlyAckVersion(context: Context) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_READONLY_ACK_VERSION)
+            .apply()
+    }
 }
