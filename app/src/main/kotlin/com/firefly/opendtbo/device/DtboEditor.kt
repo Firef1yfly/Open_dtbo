@@ -52,7 +52,7 @@ data class PanelPatch(
     val dfps: List<Int>? = null,
     val framerate: Int? = null,
     val clockrate: Long? = null,
-    /** 关机电压目标值（原始 u32，如 0x9c4=2500）；null 表示不改。 */
+    /** 关机电压目标值（原始 u32，单位 mV，如 0x9c4=2500mV=2.5V）；null 表示不改。 */
     val shutdownVoltage: Long? = null,
 ) {
     val isEmpty: Boolean get() =

@@ -37,14 +37,14 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 import com.firefly.opendtbo.device.BatteryCollector
 import com.firefly.opendtbo.device.BatteryNode
 
-/** 把电压原始值同时显示为十六进制与十进制（微伏 / 毫伏）。 */
-private fun formatVoltage(value: Long): String {
-    val hex = "0x${value.toInt().toString(16).uppercase()}"
-    return when {
-        value >= 1_000_000L -> "$hex / ${value / 1_000_000}V"
-        value >= 1_000L -> "$hex / ${value / 1000}mV"
-        else -> "$hex / ${value}μV"
-    }
+/**
+ * 关机电压原始值（单位 mV）显示为十六进制 + 十进制毫伏 + 伏特。
+ * 设备树里 shutdown-voltage / vcutoff_* 的单位是 mV（0x9c4 = 2500mV = 2.5V）。
+ */
+private fun formatVoltage(valueMv: Long): String {
+    val hex = "0x${valueMv.toInt().toString(16).uppercase()}"
+    val volts = String.format(java.util.Locale.US, "%.2f", valueMv / 1000.0)
+    return "$hex / ${valueMv}mV ($volts V)"
 }
 
 /**
@@ -206,13 +206,13 @@ private fun ShutdownVoltageDialog(
     WindowDialog(
         show = true,
         title = "修改关机电压",
-        summary = "支持十六进制（0x9c4）或十进制（2500）。三处节点（qcom,shutdown-voltage / vcutoff_sw / vcutoff_fw）会统一改写。",
+        summary = "单位为 mV，支持十六进制（0x9c4 = 2500mV = 2.5V）或十进制。三处节点（qcom,shutdown-voltage / vcutoff_sw / vcutoff_fw）会统一改写。",
         onDismissRequest = onDismiss,
     ) {
         TextField(
             value = text,
             onValueChange = { text = it },
-            label = "关机电压（uV）",
+            label = "关机电压（mV）",
             modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Text,
