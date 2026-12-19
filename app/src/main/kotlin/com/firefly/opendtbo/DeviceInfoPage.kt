@@ -19,7 +19,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
@@ -96,11 +98,26 @@ fun DeviceInfoPage(
  */
 @Composable
 private fun UpdateBanner(info: UpdateChecker.UpdateInfo, onClick: () -> Unit) {
-    Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+    val colors = MiuixTheme.colorScheme
+    Card(
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        colors = CardDefaults.defaultColors(
+            color = colors.errorContainer,
+            contentColor = colors.onErrorContainer,
+        ),
+    ) {
         ArrowPreference(
             title = "检测到新版本（${info.version}）",
             summary = "点击更新",
             onClick = onClick,
+            titleColor = BasicComponentDefaults.titleColor(
+                color = colors.onErrorContainer,
+                disabledColor = colors.onErrorContainer,
+            ),
+            summaryColor = BasicComponentDefaults.summaryColor(
+                color = colors.onErrorContainer,
+                disabledColor = colors.onErrorContainer,
+            ),
         )
     }
 }
