@@ -7,6 +7,8 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.firefly.opendtbo.device.AvbInfo
+import com.firefly.opendtbo.device.BatteryCollector
+import com.firefly.opendtbo.device.BatteryNode
 import com.firefly.opendtbo.device.DeviceInfo
 import com.firefly.opendtbo.device.DeviceInfoCollector
 import com.firefly.opendtbo.device.DtboEditor
@@ -54,6 +56,24 @@ object AppState {
      * re-read when the user explicitly asks for it on the DTBO tab.
      */
     var dtboPromptAnswered: Boolean by mutableStateOf(false)
+
+    /** 电池/充电节点分组，进入电池页或刷新时采集，进程内缓存。 */
+    var batteryGroups: List<BatteryCollector.Group>? by mutableStateOf(null)
+
+    /** 首次进入电池页点击前是否弹过警告（进程内，每次启动重置）。 */
+    var batteryWarningShown: Boolean by mutableStateOf(false)
+
+    /** 采集电池/充电节点（IO 线程），可选强制刷新。 */
+    suspend fun ensureBatteryGroups(force: Boolean = false): List<BatteryCollector.Group> {
+        if (!force && batteryGroups != null) return batteryGroups!!
+        val fresh = withContext(Dispatchers.IO) { BatteryCollector.collect() }
+        batteryGroups = fresh
+        return fresh
+    }
+
+    /** 写入一个电池/充电节点（IO 线程）。 */
+    suspend fun writeBatteryNode(node: BatteryNode, value: String): Boolean =
+        withContext(Dispatchers.IO) { BatteryCollector.write(node, value) }
 
     suspend fun ensureDeviceInfo(appVersion: String): DeviceInfo {
         deviceInfo?.let { return it }

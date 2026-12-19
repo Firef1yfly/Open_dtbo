@@ -61,6 +61,7 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Battery
 import top.yukonga.miuix.kmp.icon.symbol.Data
 import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
 import top.yukonga.miuix.kmp.icon.symbol.ScreenSize
@@ -80,6 +81,7 @@ import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 private enum class Page(val label: String, val icon: ImageVector) {
     Device("设备信息", MiuixIcons.Symbol.HomeScreen.toImageVector()),
     Screen("屏幕", MiuixIcons.Symbol.ScreenSize.toImageVector()),
+    Battery("电池和充电", MiuixIcons.Symbol.Battery.toImageVector()),
     Dtbo("DTBO 分区", MiuixIcons.Symbol.Data.toImageVector()),
     Settings("设置", MiuixIcons.Symbol.Settings.toImageVector()),
 }
@@ -134,6 +136,9 @@ fun MiuixDemoApp() {
     var updateInfo by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var ignoredVersion by remember { mutableStateOf(UpdateChecker.loadIgnoredVersion(context)) }
+
+    // 电池页首次点击警告：每次启动 App 第一次进电池页时弹一次。
+    var showBatteryWarning by remember { mutableStateOf(false) }
 
     // Check GitHub for a newer release. On success, prompt unless the user has
     // explicitly ignored that version. Failures are silent (no network / rate limit).
@@ -226,6 +231,12 @@ fun MiuixDemoApp() {
                         onUpdateClick = { info ->
                             updateInfo = info
                             showUpdateDialog = true
+                        },
+                        onBatteryTabClick = {
+                            if (!AppState.batteryWarningShown) {
+                                AppState.batteryWarningShown = true
+                                showBatteryWarning = true
+                            }
                         },
                     )
                 }
@@ -331,6 +342,23 @@ fun MiuixDemoApp() {
             }
         }
 
+        // 电池页首次进入警告：修改充电/电池节点有风险，先让用户确认。
+        WindowDialog(
+            show = showBatteryWarning,
+            title = "电池与充电节点警告",
+            summary = "本页可修改电池与充电的底层节点（关机电压、充电电流、温控等）。错误的数值可能导致续航异常、充电停止，甚至无法开机。请确认了解风险，并已备份可供恢复的手段。",
+            onDismissRequest = { showBatteryWarning = false },
+        ) {
+            Row(horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(
+                    text = "我知道了",
+                    onClick = { showBatteryWarning = false },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
+            }
+        }
+
         // Update prompt: shows the release notes with 忽略 / 更新 actions.
         // 忽略 persists the version so it won't be shown again until the next release.
         updateInfo?.let { info ->
@@ -426,6 +454,7 @@ private fun MainScreen(
     updateInfo: UpdateChecker.UpdateInfo?,
     ignoredVersion: String?,
     onUpdateClick: (UpdateChecker.UpdateInfo) -> Unit,
+    onBatteryTabClick: () -> Unit,
 ) {
     val bar = rememberBarStyle(blurBars)
     val scrollBehavior = key(currentPage) { MiuixScrollBehavior() }
@@ -451,7 +480,10 @@ private fun MainScreen(
                     Page.entries.forEach { page ->
                         NavigationBarItem(
                             selected = currentPage == page,
-                            onClick = { onPageChange(page) },
+                            onClick = {
+                                onPageChange(page)
+                                if (page == Page.Battery) onBatteryTabClick()
+                            },
                             icon = page.icon,
                             label = page.label,
                         )
@@ -495,6 +527,7 @@ private fun MainScreen(
                             innerPadding = innerPadding,
                             onOpenRefreshRate = onOpenRefreshRate,
                         )
+                        Page.Battery -> BatteryPage(innerPadding = innerPadding)
                         Page.Dtbo -> DtboPage(
                             innerPadding = innerPadding,
                             onOpenUnpack = onOpenUnpack,

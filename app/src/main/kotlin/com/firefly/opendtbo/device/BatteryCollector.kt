@@ -1,0 +1,225 @@
+package com.firefly.opendtbo.device
+
+import java.io.File
+
+/**
+ * 一个电池/充电 sysfs 节点项：展示名 + 探测到的路径 + 当前值 + 单位 + 是否可写。
+ * [path] 为 null 表示设备上没找到这个节点（UI 会显示"未找到"且不可点击）。
+ */
+data class BatteryNode(
+    val key: String,
+    val label: String,
+    val path: String?,
+    val value: String,
+    val unit: String = "",
+    val writable: Boolean = false,
+    val hint: String = "",
+)
+
+/**
+ * 电池与充电节点采集器。
+ *
+ * 各机型 sysfs 路径差异很大，这里对每一项给出若干常见候选路径（高通 / 小米
+ * 电量计 bq / charger 芯片），逐个探测，取第一个存在的。探测不到就返回空路径，
+ * 界面显示"未找到"——用户可在真机上把实际路径反馈后再补充候选。
+ *
+ * 读取/写入都走 root（su），因为多数充电节点普通应用无权访问。
+ */
+object BatteryCollector {
+
+    /** 分组标题 -> 节点项。 */
+    data class Group(val title: String, val nodes: List<BatteryNode>)
+
+    /**
+     * 关机电压等"电池关键节点"。这些多为只读展示，但按需求统一做成可点击修改。
+     */
+    private val BATTERY_NODES = listOf(
+        NodeSpec(
+            key = "voltage_now", label = "当前电压", unit = "µV",
+            paths = listOf(
+                "/sys/class/power_supply/battery/voltage_now",
+                "/sys/class/power_supply/bms/voltage_now",
+            ),
+            hint = "电池当前电压，单位微伏（µV）", range = 1L..30_000_000L,
+        ),
+        NodeSpec(
+            key = "voltage_min_design", label = "设计最低电压", unit = "µV",
+            paths = listOf("/sys/class/power_supply/battery/voltage_min_design"),
+            hint = "设计标称的最低电压，单位 µV", range = 1L..30_000_000L,
+        ),
+        NodeSpec(
+            key = "voltage_empty", label = "关机电压", unit = "µV",
+            paths = listOf(
+                "/sys/class/power_supply/battery/voltage_empty",
+                "/sys/class/power_supply/bms/voltage_empty",
+                "/sys/class/power_supply/battery/shutdown_voltage",
+            ),
+            hint = "电量计判空/关机电压，单位 µV。改动可能影响关机与续航", range = 1L..30_000_000L,
+        ),
+        NodeSpec(
+            key = "voltage_full", label = "满电电压", unit = "µV",
+            paths = listOf(
+                "/sys/class/power_supply/battery/voltage_full",
+                "/sys/class/power_supply/battery/charge_full_design",
+            ),
+            hint = "满电判定电压，单位 µV", range = 1L..30_000_000L,
+        ),
+        NodeSpec(
+            key = "capacity", label = "当前电量", unit = "%",
+            paths = listOf(
+                "/sys/class/power_supply/battery/capacity",
+                "/sys/class/power_supply/bms/capacity",
+            ),
+            hint = "当前电量百分比", range = 0L..100L,
+        ),
+        NodeSpec(
+            key = "temp", label = "电池温度", unit = "°C×10",
+            paths = listOf(
+                "/sys/class/power_supply/battery/temp",
+                "/sys/class/power_supply/bms/temp",
+            ),
+            hint = "电池温度，通常是摄氏度 ×10", range = -400L..1000L,
+        ),
+        NodeSpec(
+            key = "health", label = "电池健康", unit = "",
+            paths = listOf(
+                "/sys/class/power_supply/battery/health",
+                "/sys/class/power_supply/bms/health",
+            ),
+            hint = "电池健康状态（字符串），文本类节点只读展示", range = 0L..1L, textNode = true,
+        ),
+    )
+
+    /** 充电关键节点：电流、电压、功率、温控。 */
+    private val CHARGING_NODES = listOf(
+        NodeSpec(
+            key = "current_now", label = "充电电流", unit = "µA",
+            paths = listOf(
+                "/sys/class/power_supply/battery/current_now",
+                "/sys/class/power_supply/bms/current_now",
+            ),
+            hint = "即时电流，单位 µA（放电时常为负）", range = -20_000_000L..20_000_000L,
+        ),
+        NodeSpec(
+            key = "input_current_limit", label = "输入电流限制", unit = "µA",
+            paths = listOf(
+                "/sys/class/power_supply/battery/input_current_limit",
+                "/sys/class/power_supply/battery/current_max",
+            ),
+            hint = "充电输入电流上限，单位 µA", range = 1L..20_000_000L,
+        ),
+        NodeSpec(
+            key = "input_voltage_limit", label = "输入电压限制", unit = "µV",
+            paths = listOf(
+                "/sys/class/power_supply/battery/input_voltage_limit",
+                "/sys/class/power_supply/battery/voltage_max",
+            ),
+            hint = "充电输入电压上限，单位 µV", range = 1L..30_000_000L,
+        ),
+        NodeSpec(
+            key = "constant_charge_current", label = "恒流充电电流", unit = "µA",
+            paths = listOf(
+                "/sys/class/power_supply/battery/constant_charge_current_max",
+                "/sys/class/power_supply/battery/fast_charge_current",
+            ),
+            hint = "恒流阶段充电电流，单位 µA", range = 1L..20_000_000L,
+        ),
+        NodeSpec(
+            key = "charge_power", label = "充电功率", unit = "µW",
+            paths = listOf(
+                "/sys/class/power_supply/battery/power_now",
+                "/sys/class/power_supply/battery/charge_power",
+            ),
+            hint = "即时充电功率，单位 µW", range = 0L..100_000_000L,
+        ),
+        NodeSpec(
+            key = "charge_temp", label = "充电温控", unit = "°C×10",
+            paths = listOf(
+                "/sys/class/power_supply/battery/charge_temp",
+                "/sys/class/power_supply/battery/temp",
+            ),
+            hint = "充电热限制相关温度，通常是摄氏度 ×10", range = -400L..1000L,
+        ),
+        NodeSpec(
+            key = "charge_enabled", label = "充电开关", unit = "",
+            paths = listOf(
+                "/sys/class/power_supply/battery/charging_enabled",
+                "/sys/class/power_supply/battery/charge_enabled",
+            ),
+            hint = "是否允许充电（1 允许 / 0 停止）", range = 0L..1L,
+        ),
+    )
+
+    data class NodeSpec(
+        val key: String,
+        val label: String,
+        val unit: String,
+        val paths: List<String>,
+        val hint: String,
+        val range: LongRange,
+        val textNode: Boolean = false,
+    )
+
+    private fun resolve(spec: NodeSpec): String? {
+        if (!isRootAvailable()) return null
+        return spec.paths.firstOrNull { path ->
+            suExit("test", "-e", path) == 0 && su("cat", path).isNotBlank()
+        }
+    }
+
+    /** 读取全部节点，构造分组。必须在 IO 线程调用。 */
+    fun collect(): List<Group> = listOf(
+        Group("电池", BATTERY_NODES.map(::readNode)),
+        Group("充电", CHARGING_NODES.map(::readNode)),
+    )
+
+    private fun readNode(spec: NodeSpec): BatteryNode {
+        val path = resolve(spec)
+        val value = path?.let { su("cat", it) }.orEmpty()
+        val writable = path != null && !spec.textNode && suExit("test", "-w", path!!) == 0
+        return BatteryNode(
+            key = spec.key,
+            label = spec.label,
+            path = path,
+            value = value.ifBlank { "未找到" },
+            unit = spec.unit,
+            writable = writable,
+            hint = spec.hint,
+        )
+    }
+
+    /** 写入一个节点，返回是否成功。必须在 IO 线程调用。 */
+    fun write(node: BatteryNode, value: String): Boolean {
+        val path = node.path ?: return false
+        if (!node.writable) return false
+        // 校验只写数字，避免注入；再走 root 的 `echo value > path`。
+        if (value.trim().toLongOrNull() == null) return false
+        val code = suExit("echo '$value' > $path")
+        return code == 0 && su("cat", path).trim() == value.trim()
+    }
+
+    fun specFor(key: String): NodeSpec? = (BATTERY_NODES + CHARGING_NODES).firstOrNull { it.key == key }
+
+    // ---- su helpers (same style as DeviceInfoCollector) ------------------------
+
+    private fun isRootAvailable(): Boolean = su("id").contains("uid=0")
+
+    private fun su(vararg args: String): String = try {
+        val proc = ProcessBuilder("su", "-c", args.joinToString(" "))
+            .redirectErrorStream(true).start()
+        val out = proc.inputStream.bufferedReader().use { it.readText().trim() }
+        proc.waitFor()
+        out
+    } catch (_: Exception) {
+        ""
+    }
+
+    private fun suExit(vararg args: String): Int = try {
+        val proc = ProcessBuilder("su", "-c", args.joinToString(" "))
+            .redirectErrorStream(true).start()
+        proc.inputStream.bufferedReader().use { it.readText() }
+        proc.waitFor()
+    } catch (_: Exception) {
+        -1
+    }
+}
