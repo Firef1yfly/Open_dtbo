@@ -1,0 +1,306 @@
+package com.firefly.opendtbo
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import top.yukonga.miuix.kmp.blur.blur
+import top.yukonga.miuix.kmp.blur.drawBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.VerticalScrollBar
+import top.yukonga.miuix.kmp.basic.rememberScrollBarAdapter
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.firefly.opendtbo.effect.BgEffectBackground
+
+/**
+ * About page following the official Miuix example design:
+ * - a large app icon + name + version header that fades/scales away while scrolling,
+ * - a transparent top bar that turns solid and reveals the title once collapsed,
+ * - the official flowing-light background behind the header (fades out on scroll),
+ * - grouped [Card]s whose [ArrowPreference] rows show a trailing value label,
+ * - an edge scrollbar.
+ *
+ * All typography and colors come from [MiuixTheme] tokens (no hardcoded sizes/colors).
+ */
+@OptIn(ExperimentalScrollBarApi::class)
+@Composable
+fun AboutPage(onBack: () -> Unit) {
+    val uriHandler = LocalUriHandler.current
+    val listState = rememberLazyListState()
+
+    // 0f at the top -> 1f once the header has scrolled out. Drives the header fade/scale,
+    // the top-bar color/title reveal and the flowing-light alpha, like the official page.
+    val scrollProgress by remember {
+        derivedStateOf {
+            val first = listState.firstVisibleItemIndex
+            if (first > 0) {
+                1f
+            } else {
+                val header = listState.layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.key == "aboutHeader" }
+                if (header != null && header.size > 0) {
+                    (listState.firstVisibleItemScrollOffset.toFloat() / header.size).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+            }
+        }
+    }
+    // The top bar scrim fades in smoothly as the header collapses, instead of
+    // snapping on at a single threshold. It also frosts (blurs) the content
+    // scrolling underneath it, using the official Miuix blur APIs.
+    val showBar by remember { derivedStateOf { scrollProgress >= 0.45f } }
+    val barAlpha by animateFloatAsState(
+        targetValue = if (showBar) 1f else 0f,
+        animationSpec = tween(durationMillis = 220),
+        label = "aboutBarAlpha",
+    )
+    val backdrop = rememberLayerBackdrop()
+    val density = LocalDensity.current
+
+    Scaffold(
+        topBar = {
+            // The scrim color fades in smoothly (barAlpha) instead of snapping on,
+            // and the backdrop frosts the content scrolling beneath the bar. Both
+            // are driven by the same animated alpha so they appear together.
+            SmallTopAppBar(
+                title = "关于",
+                color = MiuixTheme.colorScheme.surface.copy(alpha = barAlpha * 0.8f),
+                modifier = Modifier.drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { RectangleShape },
+                    effects = { blur(24f * density.density * barAlpha.coerceAtLeast(0.01f)) },
+                ),
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
+                            contentDescription = "返回",
+                        )
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        // Register the scrolling content with the backdrop so the bar can blur it.
+        Box(modifier = Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+        // Official Miuix flowing-light background: visible behind the header at the top,
+        // fading out as the user scrolls so the cards read on a plain surface.
+        BgEffectBackground(
+            modifier = Modifier.fillMaxSize(),
+            dynamicBackground = true,
+            isFullSize = true,
+            alpha = { 1f - scrollProgress },
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = innerPadding.calculateTopPadding(),
+                    bottom = innerPadding.calculateBottomPadding(),
+                ),
+            ) {
+            // Header: icon + name + version, fading and gently scaling as it scrolls away.
+            item(key = "aboutHeader") {
+                AboutHeader(progressProvider = { scrollProgress })
+            }
+
+            item(key = "about_app") {
+                SmallTitle(text = "应用")
+                Card(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    colors = CardDefaults.defaultColors(),
+                ) {
+                    BasicComponent(
+                        title = "名称",
+                        summary = "Open DTBO",
+                    )
+                    BasicComponent(
+                        title = "版本",
+                        summary = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    )
+                }
+            }
+
+            item(key = "about_author") {
+                SmallTitle(text = "作者")
+                Card(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    colors = CardDefaults.defaultColors(),
+                ) {
+                    ArrowPreference(
+                        title = "GitHub",
+                        endActions = {
+                            Text(
+                                text = "@${AboutInfo.GITHUB_USER}",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                            )
+                        },
+                        onClick = { uriHandler.openUri(AboutInfo.GITHUB_URL) },
+                    )
+                    ArrowPreference(
+                        title = "项目源码",
+                        endActions = {
+                            Text(
+                                text = "GitHub",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                            )
+                        },
+                        onClick = { uriHandler.openUri(AboutInfo.REPO_URL) },
+                    )
+                }
+            }
+
+            item(key = "about_libraries") {
+                SmallTitle(text = "开源库")
+                Card(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    colors = CardDefaults.defaultColors(),
+                ) {
+                    AboutInfo.libraries.forEach { (name, license) ->
+                        BasicComponent(title = name, summary = license)
+                    }
+                }
+            }
+
+            item(key = "about_license") {
+                SmallTitle(text = "许可")
+                Card(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    colors = CardDefaults.defaultColors(),
+                ) {
+                    ArrowPreference(
+                        title = "开源许可",
+                        endActions = {
+                            Text(
+                                text = "Apache-2.0",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                            )
+                        },
+                        onClick = { uriHandler.openUri("https://www.apache.org/licenses/LICENSE-2.0.txt") },
+                    )
+                }
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+
+            VerticalScrollBar(
+                adapter = rememberScrollBarAdapter(listState),
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                trackPadding = innerPadding,
+            )
+        }
+        }
+    }
+}
+
+/** Large app icon, name and version at the top of the official About page. */
+@Composable
+private fun AboutHeader(progressProvider: () -> Float) {
+    // Fade the header out over the first part of the scroll, with a subtle scale,
+    // exactly like the reference About page.
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 40.dp, bottom = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // Use the exact icon the system renders on the home screen (adaptive icon,
+        // shape and scaling decided by the launcher), so it matches the launcher icon.
+        val context = LocalContext.current
+        val appIcon = remember(context) {
+            val drawable = context.packageManager.getApplicationIcon(context.packageName)
+            val size = maxOf(drawable.intrinsicWidth, drawable.intrinsicHeight, 1)
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            drawable.setBounds(0, 0, canvas.width, canvas.height)
+            drawable.draw(canvas)
+            bitmap.asImageBitmap()
+        }
+        Image(
+            bitmap = appIcon,
+            contentDescription = null,
+            modifier = Modifier
+                .size(88.dp)
+                .graphicsLayer {
+                    val p = ((progressProvider() - 0.35f) / 0.15f).coerceIn(0f, 1f)
+                    alpha = 1f - p
+                    val scale = 1f - p * 0.05f
+                    scaleX = scale
+                    scaleY = scale
+                },
+        )
+        Text(
+            text = "Open DTBO",
+            style = MiuixTheme.textStyles.title1,
+            color = MiuixTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .padding(top = 12.dp)
+                .graphicsLayer {
+                    val p = ((progressProvider() - 0.20f) / 0.15f).coerceIn(0f, 1f)
+                    alpha = 1f - p
+                    val scale = 1f - p * 0.05f
+                    scaleX = scale
+                    scaleY = scale
+                },
+        )
+        Text(
+            text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .padding(top = 4.dp)
+                .graphicsLayer {
+                    val p = ((progressProvider() - 0.05f) / 0.15f).coerceIn(0f, 1f)
+                    alpha = 1f - p
+                },
+        )
+    }
+}
