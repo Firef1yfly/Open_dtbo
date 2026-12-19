@@ -11,9 +11,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -126,6 +129,23 @@ fun MiuixDemoApp() {
         mutableStateOf(AppSettings.loadPredictiveBack(context))
     }
 
+    // Update check: fetch the latest GitHub release, prompt only when it is newer
+    // than the running version and the user has not ignored that version.
+    var updateInfo by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var ignoredVersion by remember { mutableStateOf(UpdateChecker.loadIgnoredVersion(context)) }
+
+    // Check GitHub for a newer release. On success, prompt unless the user has
+    // explicitly ignored that version. Failures are silent (no network / rate limit).
+    LaunchedEffect(Unit) {
+        UpdateChecker.check().getOrNull()?.let { info ->
+            if (info.version != ignoredVersion) {
+                updateInfo = info
+                showUpdateDialog = true
+            }
+        }
+    }
+
     val isDark = themeMode.resolveDark(isSystemInDarkTheme())
 
     val view = LocalView.current
@@ -200,6 +220,12 @@ fun MiuixDemoApp() {
                         onPredictiveBackChange = { enabled ->
                             predictiveBackEnabled = enabled
                             AppSettings.savePredictiveBack(context, enabled)
+                        },
+                        updateInfo = updateInfo,
+                        ignoredVersion = ignoredVersion,
+                        onUpdateClick = { info ->
+                            updateInfo = info
+                            showUpdateDialog = true
                         },
                     )
                 }
@@ -304,6 +330,53 @@ fun MiuixDemoApp() {
                 )
             }
         }
+
+        // Update prompt: shows the release notes with 忽略 / 更新 actions.
+        // 忽略 persists the version so it won't be shown again until the next release.
+        updateInfo?.let { info ->
+            WindowDialog(
+                show = showUpdateDialog,
+                title = "发现新版本 ${info.version}",
+                summary = "当前版本 ${BuildConfig.VERSION_NAME} · 是否更新到 ${info.version}？",
+                onDismissRequest = { showUpdateDialog = false },
+            ) {
+                Text(
+                    text = "更新内容",
+                    style = MiuixTheme.textStyles.title3,
+                    modifier = Modifier.padding(bottom = 6.dp),
+                )
+                Text(
+                    text = info.notes,
+                    style = MiuixTheme.textStyles.body2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 12.dp),
+                )
+                Row(horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(
+                        text = "忽略",
+                        onClick = {
+                            ignoredVersion = info.version
+                            UpdateChecker.saveIgnoredVersion(context, info.version)
+                            showUpdateDialog = false
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(20.dp))
+                    TextButton(
+                        text = "更新",
+                        onClick = {
+                            UpdateChecker.openUpdate(context, info)
+                            showUpdateDialog = false
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -350,6 +423,9 @@ private fun MainScreen(
     onBlurBarsChange: (Boolean) -> Unit,
     predictiveBackEnabled: Boolean,
     onPredictiveBackChange: (Boolean) -> Unit,
+    updateInfo: UpdateChecker.UpdateInfo?,
+    ignoredVersion: String?,
+    onUpdateClick: (UpdateChecker.UpdateInfo) -> Unit,
 ) {
     val bar = rememberBarStyle(blurBars)
     val scrollBehavior = key(currentPage) { MiuixScrollBehavior() }
@@ -408,7 +484,13 @@ private fun MainScreen(
                         .background(MiuixTheme.colorScheme.surface),
                 ) {
                     when (targetPage) {
-                        Page.Device -> DeviceInfoPage(innerPadding = innerPadding, isDark = isDark)
+                        Page.Device -> DeviceInfoPage(
+                            innerPadding = innerPadding,
+                            isDark = isDark,
+                            updateInfo = updateInfo,
+                            ignoredVersion = ignoredVersion,
+                            onUpdateClick = onUpdateClick,
+                        )
                         Page.Screen -> ScreenPage(
                             innerPadding = innerPadding,
                             onOpenRefreshRate = onOpenRefreshRate,

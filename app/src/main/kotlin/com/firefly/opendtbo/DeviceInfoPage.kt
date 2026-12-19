@@ -28,7 +28,13 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.firefly.opendtbo.device.DeviceInfo
 
 @Composable
-fun DeviceInfoPage(innerPadding: PaddingValues, isDark: Boolean) {
+fun DeviceInfoPage(
+    innerPadding: PaddingValues,
+    isDark: Boolean,
+    updateInfo: UpdateChecker.UpdateInfo?,
+    ignoredVersion: String?,
+    onUpdateClick: (UpdateChecker.UpdateInfo) -> Unit,
+) {
     var info by remember { mutableStateOf(AppState.deviceInfo) }
     var loading by remember { mutableStateOf(AppState.deviceInfo == null) }
 
@@ -53,6 +59,13 @@ fun DeviceInfoPage(innerPadding: PaddingValues, isDark: Boolean) {
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
+        // New-version banner right below the green status card. Shown whenever a
+        // newer release exists and the user hasn't ignored that version.
+        if (updateInfo != null && updateInfo.version != ignoredVersion) {
+            item(key = "update_banner") {
+                UpdateBanner(info = updateInfo, onClick = { onUpdateClick(updateInfo) })
+            }
+        }
         info?.let { data ->
             for ((groupTitle, entries) in data.toGroups()) {
                 item(key = "title_$groupTitle") {
@@ -76,6 +89,22 @@ fun DeviceInfoPage(innerPadding: PaddingValues, isDark: Boolean) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { }
     }
 }
+
+/**
+ * Clickable banner shown under the status card when a newer release is available.
+ * Uses Miuix [ArrowPreference] so the row is natively clickable with an arrow.
+ */
+@Composable
+private fun UpdateBanner(info: UpdateChecker.UpdateInfo, onClick: () -> Unit) {
+    Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+        ArrowPreference(
+            title = "检测到新版本（${info.version}）",
+            summary = "点击更新",
+            onClick = onClick,
+        )
+    }
+}
+
 @Composable
 fun SettingsPage(
     innerPadding: PaddingValues,
