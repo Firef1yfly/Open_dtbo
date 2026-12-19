@@ -61,24 +61,28 @@ object UpdateChecker {
         var inEntry = false
 
         var event = parser.eventType
-        while (event != XmlPullParser.END_DOCUMENT) {
+        entryLoop@ while (event != XmlPullParser.END_DOCUMENT) {
             val name = parser.name
             when (event) {
                 XmlPullParser.START_TAG -> {
                     if (name == "entry") inEntry = true
-                    if (inEntry && name == "id") {
+                    if (inEntry && name == "id" && version == null) {
                         val text = parser.nextText().trim()
                         text.substringAfterLast('/').removePrefix("v").takeIf { it.isNotEmpty() }
                             ?.let { version = it }
                     }
-                    if (inEntry && name == "link") {
+                    if (inEntry && name == "link" && link == null) {
                         val href = parser.getAttributeValue(null, "href")
                         if (href != null && href.contains("/releases/tag/")) link = href
                     }
-                    if (inEntry && name == "title") title = parser.nextText().trim()
-                    if (inEntry && name == "content") notes = StringBuilder(parser.nextText().trim())
+                    if (inEntry && name == "title" && title == null) title = parser.nextText().trim()
+                    if (inEntry && name == "content" && notes == null) {
+                        notes = StringBuilder(parser.nextText().trim())
+                    }
                 }
-                XmlPullParser.END_TAG -> if (name == "entry") inEntry = false
+                // The feed is newest-first; stop after the first <entry> so an
+                // older release never overwrites the latest version we parsed.
+                XmlPullParser.END_TAG -> if (name == "entry") break@entryLoop
             }
             event = parser.next()
         }
