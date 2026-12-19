@@ -185,6 +185,15 @@ fun MiuixDemoApp() {
         welcomeChecked = true
     }
 
+    // 启动时静默读取 dtbo 分区到运行内存：先采集设备信息（需要 panelToken 定位面板），
+    // 再读取分区、解析表项/面板参数/关机电压/AVB，全程不落盘、不弹窗。
+    LaunchedEffect(Unit) {
+        // 先恢复只读预览状态：用户在本版本确认过「仅预览」后，静默读取不应创建官方备份。
+        AppState.previewOnly = AppSettings.loadReadonlyAckVersion(context) == BuildConfig.VERSION_NAME
+        AppState.ensureDeviceInfo(BuildConfig.VERSION_NAME)
+        AppState.readDtbo(context)
+    }
+
     // 启动时静默检查一次（失败不打扰用户）。
     LaunchedEffect(Unit) {
         doCheckUpdate(silent = true)

@@ -102,8 +102,10 @@ object DtboEditor {
     )
 
     /** 读取当前镜像里活跃面板的可调参数；找不到面板时返回 null。 */
-    fun read(image: File, activePanel: String?): PanelTuning? {
-        val bytes = image.readBytes()
+    fun read(image: File, activePanel: String?): PanelTuning? = readBytes(image.readBytes(), activePanel)
+
+    /** 从运行内存中的 dtbo 字节读取活跃面板参数。 */
+    fun readBytes(bytes: ByteArray, activePanel: String?): PanelTuning? {
         val overlay = firstOverlayRange(bytes) ?: return null
         val props = collectProperties(bytes, overlay.first, overlay.second)
         if (props.isEmpty()) return null
@@ -163,12 +165,14 @@ object DtboEditor {
      * 从镜像里读取关机电压相关属性（按属性名全树搜索，不限面板节点）。
      * 这些属性分散在电源管理节点里，用属性名匹配最稳妥。必须在 IO 线程调用。
      */
-    fun readShutdownVoltage(image: File): ShutdownVoltageInfo {
-        val bytes = try {
-            image.readBytes()
-        } catch (_: Exception) {
-            return ShutdownVoltageInfo(emptyList())
-        }
+    fun readShutdownVoltage(image: File): ShutdownVoltageInfo = try {
+        readShutdownVoltageBytes(image.readBytes())
+    } catch (_: Exception) {
+        ShutdownVoltageInfo(emptyList())
+    }
+
+    /** 从运行内存中的 dtbo 字节读取关机电压属性。 */
+    fun readShutdownVoltageBytes(bytes: ByteArray): ShutdownVoltageInfo {
         val overlay = firstOverlayRange(bytes) ?: return ShutdownVoltageInfo(emptyList())
         val props = collectProperties(bytes, overlay.first, overlay.second)
         val found = mutableListOf<ShutdownVoltageProp>()
@@ -197,13 +201,25 @@ object DtboEditor {
      * 零填充吸收，所以镜像总长不变。若镜像的 AVB 算法是 NONE（只用 hash
      * 描述符），顺带重算摘要；有签名时保留原摘要（无法重签，说明里会写明）。
      */
-    fun pack(source: File, output: File, patch: PanelPatch, activePanel: String?): Result<PackResult> {
-        if (patch.isEmpty) return Result.failure(IllegalArgumentException("没有任何修改"))
-        val bytes = try {
-            source.readBytes()
+    fun pack(source: File, output: File, patch: PanelPatch, activePanel: String?): Result<PackResult> =
+        try {
+            packBytes(source.readBytes(), output, patch, activePanel)
         } catch (e: Exception) {
-            return Result.failure(e)
+            Result.failure(e)
         }
+
+    /**
+     * 以运行内存中的 dtbo 字节为源打包，写出到 [output]。
+     * [sourceBytes] 不会被就地修改（内部先复制一份）。
+     */
+    fun packBytes(
+        sourceBytes: ByteArray,
+        output: File,
+        patch: PanelPatch,
+        activePanel: String?,
+    ): Result<PackResult> {
+        if (patch.isEmpty) return Result.failure(IllegalArgumentException("没有任何修改"))
+        val bytes = sourceBytes.copyOf()
         val table = readTable(bytes)
             ?: return Result.failure(IllegalArgumentException("不是有效的 dtbo 镜像"))
         val props = collectProperties(bytes, table.blobStart, table.blobEnd)

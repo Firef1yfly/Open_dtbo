@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.firefly.opendtbo.device.AvbInfo
+import com.firefly.opendtbo.device.AvbParser
 import com.firefly.opendtbo.device.BatteryCollector
 import com.firefly.opendtbo.device.DtboBackupManager
 import com.firefly.opendtbo.device.BatteryNode
@@ -34,14 +35,20 @@ object AppState {
     var screenMetrics: ScreenMetrics? = null
         private set
 
-    /** Result of the confirmed dtbo dump, or null if never dumped. */
+    /** 启动时静默读取的 dtbo 分区快照，原始字节常驻运行内存。 */
     var dtboDump: DtboDumpInfo? by mutableStateOf(null)
 
     /** Parsed view of [dtboDump]; null when the dump is missing or unparsable. */
     var dtboTable: DtboTable? by mutableStateOf(null)
 
-    /** AVB verification of [dtboDump], computed lazily on the unpack page. */
+    /** AVB verification of [dtboDump], computed at load time from the in-memory bytes. */
     var avbInfo: AvbInfo? by mutableStateOf(null)
+
+    /** 启动时静默读取 dtbo 的状态，供界面展示；null 表示尚未开始。 */
+    var dtboLoadState: String? by mutableStateOf(null)
+
+    /** 静默读取是否完成（成功或失败都算完成），供 UI 判断是否还处在加载中。 */
+    var dtboLoadDone: Boolean by mutableStateOf(false)
 
     /** 当前活跃面板的刷新率参数，读自 [dtboDump]。 */
     var panelTuning: PanelTuning? by mutableStateOf(null)
@@ -54,13 +61,6 @@ object AppState {
 
     /** 最近一次打包产物；null 表示还没打包。 */
     var packedImage: PackResult? by mutableStateOf(null)
-
-    /**
-     * Whether the "read dtbo" dialog has already been answered in this process.
-     * The dialog is shown once on first launch; afterwards the partition is only
-     * re-read when the user explicitly asks for it on the DTBO tab.
-     */
-    var dtboPromptAnswered: Boolean by mutableStateOf(false)
 
     /** 电池/充电节点分组，进入电池页或刷新时采集，进程内缓存。 */
     var batteryGroups: List<BatteryCollector.Group>? by mutableStateOf(null)
@@ -104,45 +104,52 @@ object AppState {
     }
 
     /**
-     * Dumps the dtbo partition into the app cache and parses it.
-     * Used both by the first-launch consent dialog and by the manual re-read.
+     * 启动时静默读取 dtbo 分区：root 读取原始字节到运行内存，解析表项、面板参数、
+     * 关机电压与 AVB 校验，全程不落盘。只读预览模式跳过官方备份的自动创建。
      */
     suspend fun readDtbo(context: Context): Result<Unit> {
         val appContext = context.applicationContext
+        dtboLoadDone = false
         return withContext(Dispatchers.IO) {
             try {
-                val image = File(appContext.cacheDir, "tmp/dtbo.img")
-                val node = DeviceInfoCollector.dumpDtbo(image)
-                val extractDir = File(appContext.cacheDir, "tmp/dtbo")
-                val table = DtboParser.parse(image, extractDir)
-                val tuning = DtboEditor.read(image, deviceInfo?.panelToken)
+                val snapshot = DeviceInfoCollector.readDtboBytes()
+                val bytes = snapshot.bytes
+                val table = DtboParser.parseBytes(bytes)
+                val tuning = DtboEditor.readBytes(bytes, deviceInfo?.panelToken)
+                val avb = AvbParser.parseBytes(bytes)
+                val shutdown = DtboEditor.readShutdownVoltageBytes(bytes)
                 // 首次读取时自动保存一份原版（官方）备份，供后续恢复；只读预览模式跳过。
                 if (!previewOnly) DtboBackupManager.ensureOfficial(appContext)
                 withContext(Dispatchers.Main) {
-                    dtboDump = DtboDumpInfo(node, image.absolutePath, image.length())
+                    dtboDump = DtboDumpInfo(snapshot.node, bytes, bytes.size.toLong())
                     dtboTable = table
-                    // A new dump invalidates anything derived from the old one.
-                    avbInfo = null
+                    avbInfo = avb
                     panelTuning = tuning
-                    shutdownVoltage = DtboEditor.readShutdownVoltage(image)
+                    shutdownVoltage = shutdown
                     panelPatch = PanelPatch()
                     packedImage = null
+                    dtboLoadState = null
+                    dtboLoadDone = true
                 }
                 Result.success(Unit)
             } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    dtboLoadState = "dtbo 读取失败：${e.message ?: "未知错误"}"
+                    dtboLoadDone = true
+                }
                 Result.failure(e)
             }
         }
     }
 
-    /** 按 [panelPatch] 打包一份新的 dtbo 镜像，输出到缓存目录。 */
+    /** 按 [panelPatch] 打包一份新的 dtbo 镜像，输出到缓存目录。源为运行内存中的快照。 */
     suspend fun packDtbo(context: Context, panelToken: String?): Result<String> {
         val appContext = context.applicationContext
-        val source = dtboDump?.file ?: return Result.failure(IllegalStateException("尚未读取 dtbo 分区"))
+        val source = dtboDump?.bytes ?: return Result.failure(IllegalStateException("尚未读取 dtbo 分区"))
         return withContext(Dispatchers.IO) {
             val output = File(appContext.cacheDir, "tmp/dtbo_patched.img")
-            val result = DtboEditor.pack(
-                source = File(source),
+            val result = DtboEditor.packBytes(
+                sourceBytes = source,
                 output = output,
                 patch = panelPatch,
                 activePanel = panelToken,

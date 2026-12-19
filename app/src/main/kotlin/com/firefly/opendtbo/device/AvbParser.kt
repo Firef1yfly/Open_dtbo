@@ -1,7 +1,6 @@
 package com.firefly.opendtbo.device
 
 import java.io.File
-import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -76,121 +75,129 @@ object AvbParser {
             return AvbInfo(present = false, error = "镜像过小，无法读取 AVB footer")
         }
         return try {
-            RandomAccessFile(image, "r").use { raf ->
-                val size = raf.length()
-                val footerAt = findFooter(raf, size)
-                    ?: return AvbInfo(present = false, error = "镜像中找不到 AVB footer")
-                val footer = read(raf, footerAt, FOOTER_SIZE)
-                val buf = ByteBuffer.wrap(footer).order(ByteOrder.BIG_ENDIAN)
-                buf.position(4)
-                val footerMajor = buf.int
-                val footerMinor = buf.int
-                val originalSize = buf.long
-                val vbmetaOffset = buf.long
-                val vbmetaSize = buf.long
+            parseBytes(image.readBytes())
+        } catch (e: Exception) {
+            AvbInfo(present = false, error = e.message ?: "AVB 解析失败")
+        }
+    }
 
-                if (vbmetaOffset <= 0 || vbmetaOffset + VBMETA_HEADER_SIZE > size) {
-                    return AvbInfo(
-                        present = false,
-                        footerVersion = "$footerMajor.$footerMinor",
-                        error = "footer 指向的 vbmeta 偏移越界",
-                    )
-                }
+    /** 从运行内存中的 dtbo 字节读取 AVB 元数据，不落盘。 */
+    fun parseBytes(bytes: ByteArray): AvbInfo {
+        if (bytes.size < FOOTER_SIZE) {
+            return AvbInfo(present = false, error = "镜像过小，无法读取 AVB footer")
+        }
+        return try {
+            val size = bytes.size.toLong()
+            val footerAt = findFooter(bytes, size)
+                ?: return AvbInfo(present = false, error = "镜像中找不到 AVB footer")
+            val buf = ByteBuffer.wrap(bytes, footerAt.toInt(), FOOTER_SIZE).order(ByteOrder.BIG_ENDIAN)
+            buf.position(footerAt.toInt() + 4)
+            val footerMajor = buf.int
+            val footerMinor = buf.int
+            val originalSize = buf.long
+            val vbmetaOffset = buf.long
+            val vbmetaSize = buf.long
 
-                val header = read(raf, vbmetaOffset, VBMETA_HEADER_SIZE)
-                if (String(header, 0, 4, Charsets.US_ASCII) != "AVB0") {
-                    return AvbInfo(
-                        present = false,
-                        footerVersion = "$footerMajor.$footerMinor",
-                        error = "vbmeta 头 magic 不是 AVB0",
-                    )
-                }
-                // AVB 头是 packed 结构，字段没有对齐填充。
-                val h = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN)
-                h.position(4)
-                val requiredMajor = h.int
-                val requiredMinor = h.int
-                h.position(12)
-                val authBlockSize = h.long
-                val auxBlockSize = h.long
-                val algorithmType = h.int
-                h.position(96) // descriptors_offset（相对辅助块）
-                val descriptorsOffset = h.long
-                h.position(104)
-                val descriptorsSize = h.long
-                h.position(112)
-                val rollbackIndex = h.long
-                h.position(120)
-                val flags = h.int
-                val release = String(header, 128, 48, Charsets.UTF_8)
-                    .substringBefore('\u0000').trim()
-
-                val auxStart = vbmetaOffset + VBMETA_HEADER_SIZE + authBlockSize
-                val aux = readInRange(raf, auxStart, auxBlockSize, descriptorsOffset, descriptorsSize)
-
-                var hashAlgorithm = ""
-                var partitionName = ""
-                var storedDigest = ""
-                var computedDigest = ""
-                var imageSizeVerified = 0L
-                val properties = mutableListOf<Pair<String, String>>()
-                val chains = mutableListOf<String>()
-
-                var pos = 0
-                while (pos + 16 <= aux.size) {
-                    val ab = ByteBuffer.wrap(aux).order(ByteOrder.BIG_ENDIAN)
-                    ab.position(pos)
-                    val tag = ab.long
-                    val numBytes = ab.long
-                    if (numBytes < 0 || pos + 16 + numBytes > aux.size) break
-                    val payloadStart = pos + 16
-                    val payload = aux.copyOfRange(payloadStart, payloadStart + numBytes.toInt())
-                    when (tag) {
-                        TAG_PROPERTY -> readProperty(payload)?.let { properties += it }
-                        TAG_HASH -> {
-                            val parsed = readHashDescriptor(payload)
-                            if (parsed != null) {
-                                hashAlgorithm = parsed.hashAlgorithm
-                                partitionName = parsed.partitionName
-                                storedDigest = parsed.digest
-                                val salt = hexToBytes(parsed.salt)
-                                computedDigest = sha256(salt, image, parsed.imageSize)
-                            }
-                        }
-                        TAG_CHAIN_PARTITION -> {
-                            val name = String(payload).substringBefore('\u0000').trim()
-                            if (name.isNotEmpty()) chains += name
-                        }
-                        else -> Unit
-                    }
-                    pos = payloadStart + numBytes.toInt()
-                }
-
-                val verified = when {
-                    storedDigest.isEmpty() || computedDigest.isEmpty() -> null
-                    else -> storedDigest.equals(computedDigest, ignoreCase = true)
-                }
-
-                AvbInfo(
-                    present = true,
-                    requiredVersion = "$requiredMajor.$requiredMinor",
+            if (vbmetaOffset <= 0 || vbmetaOffset + VBMETA_HEADER_SIZE > size) {
+                return AvbInfo(
+                    present = false,
                     footerVersion = "$footerMajor.$footerMinor",
-                    originalImageSize = if (originalSize in 0..size) originalSize else 0,
-                    vbmetaOffset = vbmetaOffset,
-                    vbmetaSize = vbmetaSize,
-                    algorithm = algorithmName(algorithmType),
-                    hashAlgorithm = hashAlgorithm,
-                    partitionName = partitionName,
-                    computedDigest = computedDigest,
-                    storedDigest = storedDigest,
-                    verified = verified,
-                    releaseString = release,
-                    rollbackIndex = rollbackIndex,
-                    flags = flags,
-                    properties = properties,
-                    chainPartitions = chains,
+                    error = "footer 指向的 vbmeta 偏移越界",
                 )
             }
+
+            val vb = vbmetaOffset.toInt()
+            if (String(bytes, vb, 4, Charsets.US_ASCII) != "AVB0") {
+                return AvbInfo(
+                    present = false,
+                    footerVersion = "$footerMajor.$footerMinor",
+                    error = "vbmeta 头 magic 不是 AVB0",
+                )
+            }
+            // AVB 头是 packed 结构，字段没有对齐填充。
+            val h = ByteBuffer.wrap(bytes, vb, VBMETA_HEADER_SIZE).order(ByteOrder.BIG_ENDIAN)
+            h.position(vb + 4)
+            val requiredMajor = h.int
+            val requiredMinor = h.int
+            h.position(vb + 12)
+            val authBlockSize = h.long
+            val auxBlockSize = h.long
+            val algorithmType = h.int
+            h.position(vb + 96) // descriptors_offset（相对辅助块）
+            val descriptorsOffset = h.long
+            h.position(vb + 104)
+            val descriptorsSize = h.long
+            h.position(vb + 112)
+            val rollbackIndex = h.long
+            h.position(vb + 120)
+            val flags = h.int
+            val release = String(bytes, vb + 128, 48, Charsets.UTF_8)
+                .substringBefore('\u0000').trim()
+
+            val auxStart = vbmetaOffset + VBMETA_HEADER_SIZE + authBlockSize
+            val aux = readInRange(bytes, auxStart, auxBlockSize, descriptorsOffset, descriptorsSize)
+
+            var hashAlgorithm = ""
+            var partitionName = ""
+            var storedDigest = ""
+            var computedDigest = ""
+            val properties = mutableListOf<Pair<String, String>>()
+            val chains = mutableListOf<String>()
+
+            var pos = 0
+            while (pos + 16 <= aux.size) {
+                val ab = ByteBuffer.wrap(aux).order(ByteOrder.BIG_ENDIAN)
+                ab.position(pos)
+                val tag = ab.long
+                val numBytes = ab.long
+                if (numBytes < 0 || pos + 16 + numBytes > aux.size) break
+                val payloadStart = pos + 16
+                val payload = aux.copyOfRange(payloadStart, payloadStart + numBytes.toInt())
+                when (tag) {
+                    TAG_PROPERTY -> readProperty(payload)?.let { properties += it }
+                    TAG_HASH -> {
+                        val parsed = readHashDescriptor(payload)
+                        if (parsed != null) {
+                            hashAlgorithm = parsed.hashAlgorithm
+                            partitionName = parsed.partitionName
+                            storedDigest = parsed.digest
+                            val salt = hexToBytes(parsed.salt)
+                            computedDigest = sha256(salt, bytes, parsed.imageSize)
+                        }
+                    }
+                    TAG_CHAIN_PARTITION -> {
+                        val name = String(payload).substringBefore('\u0000').trim()
+                        if (name.isNotEmpty()) chains += name
+                    }
+                    else -> Unit
+                }
+                pos = payloadStart + numBytes.toInt()
+            }
+
+            val verified = when {
+                storedDigest.isEmpty() || computedDigest.isEmpty() -> null
+                else -> storedDigest.equals(computedDigest, ignoreCase = true)
+            }
+
+            AvbInfo(
+                present = true,
+                requiredVersion = "$requiredMajor.$requiredMinor",
+                footerVersion = "$footerMajor.$footerMinor",
+                originalImageSize = if (originalSize in 0..size) originalSize else 0,
+                vbmetaOffset = vbmetaOffset,
+                vbmetaSize = vbmetaSize,
+                algorithm = algorithmName(algorithmType),
+                hashAlgorithm = hashAlgorithm,
+                partitionName = partitionName,
+                computedDigest = computedDigest,
+                storedDigest = storedDigest,
+                verified = verified,
+                releaseString = release,
+                rollbackIndex = rollbackIndex,
+                flags = flags,
+                properties = properties,
+                chainPartitions = chains,
+            )
         } catch (e: Exception) {
             AvbInfo(present = false, error = e.message ?: "AVB 解析失败")
         }
@@ -251,13 +258,13 @@ object AvbParser {
     }
 
     private fun readInRange(
-        raf: RandomAccessFile,
+        bytes: ByteArray,
         auxStart: Long,
         auxSize: Long,
         descriptorsOffset: Long,
         descriptorsSize: Long,
     ): ByteArray {
-        val available = (raf.length() - auxStart).coerceAtLeast(0)
+        val available = (bytes.size - auxStart).coerceAtLeast(0)
         val take = when {
             // 描述符区是辅助块内的偏移，优先按声明的块大小读，越界再退到偏移+长度。
             auxSize in 1..available -> auxSize
@@ -265,29 +272,26 @@ object AvbParser {
                 descriptorsOffset + descriptorsSize <= available -> descriptorsOffset + descriptorsSize
             else -> available
         }
-        return read(raf, auxStart, take.coerceAtMost(1 shl 20).toInt())
+        return bytes.copyOfRange(auxStart.toInt(), (auxStart + take.coerceAtMost(1 shl 20)).toInt())
     }
 
     /** 在镜像中倒序查找 AVB footer（分区尾部常有零填充，footer 不在文件末尾）。 */
-    private fun findFooter(raf: RandomAccessFile, size: Long): Long? {
+    private fun findFooter(bytes: ByteArray, size: Long): Long? {
         val window = 8L shl 20 // 8 MiB
-        val start = (size - window).coerceAtLeast(0)
-        val length = (size - start).toInt()
-        val tail = read(raf, start, length)
-        for (i in tail.size - FOOTER_SIZE downTo 0) {
-            if (tail[i] != 'A'.code.toByte()) continue
-            if (i + 4 <= tail.size &&
-                tail[i] == 'A'.code.toByte() && tail[i + 1] == 'V'.code.toByte() &&
-                tail[i + 2] == 'B'.code.toByte() && tail[i + 3] == 'f'.code.toByte()
+        val start = (size - window).coerceAtLeast(0).toInt()
+        for (i in bytes.size - FOOTER_SIZE downTo start) {
+            if (bytes[i] != 'A'.code.toByte()) continue
+            if (bytes[i + 1] == 'V'.code.toByte() &&
+                bytes[i + 2] == 'B'.code.toByte() && bytes[i + 3] == 'f'.code.toByte()
             ) {
-                val candidate = start + i
+                val candidate = i
                 if (candidate + FOOTER_SIZE <= size) {
-                    val vbmetaOff = ByteBuffer.wrap(tail, i + 20, 8)
+                    val vbmetaOff = ByteBuffer.wrap(bytes, i + 20, 8)
                         .order(ByteOrder.BIG_ENDIAN).long
-                    val vbmetaSize = ByteBuffer.wrap(tail, i + 28, 8)
+                    val vbmetaSize = ByteBuffer.wrap(bytes, i + 28, 8)
                         .order(ByteOrder.BIG_ENDIAN).long
                     if (vbmetaOff > 0 && vbmetaOff + vbmetaSize <= size && vbmetaSize > 0) {
-                        return candidate
+                        return candidate.toLong()
                     }
                 }
             }
@@ -295,27 +299,11 @@ object AvbParser {
         return null
     }
 
-    private fun read(raf: RandomAccessFile, offset: Long, length: Int): ByteArray {
-        val out = ByteArray(length)
-        raf.seek(offset)
-        raf.readFully(out)
-        return out
-    }
-
-    private fun sha256(salt: ByteArray, image: File, imageSize: Long): String {
+    private fun sha256(salt: ByteArray, bytes: ByteArray, imageSize: Long): String {
         val digest = MessageDigest.getInstance("SHA-256")
         if (salt.isNotEmpty()) digest.update(salt)
-        val limit = if (imageSize in 1..image.length()) imageSize else image.length()
-        RandomAccessFile(image, "r").use { raf ->
-            val buffer = ByteArray(1 shl 16)
-            var remaining = limit
-            while (remaining > 0) {
-                val read = raf.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                if (read <= 0) break
-                digest.update(buffer, 0, read)
-                remaining -= read
-            }
-        }
+        val limit = if (imageSize in 1..bytes.size) imageSize.toInt() else bytes.size
+        digest.update(bytes, 0, limit)
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 

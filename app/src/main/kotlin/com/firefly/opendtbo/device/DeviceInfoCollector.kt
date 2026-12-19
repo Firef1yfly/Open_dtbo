@@ -99,38 +99,44 @@ object DeviceInfoCollector {
         }
     }
 
+    /** 一次 dtbo 分区读取：来源节点与原始字节（常驻运行内存）。 */
+    data class DtboSnapshot(val node: String, val bytes: ByteArray)
+
     /**
-     * Dumps the dtbo partition to [targetFile] as root via `dd`.
-     * Returns the node the dump came from; throws on any failure.
+     * 以 root 读取当前槽位的 dtbo 分区，原始字节直接返回到运行内存，不落盘。
+     * 供启动时静默读取使用；throws on any failure。
      */
-    fun dumpDtbo(targetFile: File): String {
+    fun readDtboBytes(): DtboSnapshot {
         val node = dtboNode()
-        targetFile.parentFile?.mkdirs()
-        targetFile.delete()
-        // dd into a root-owned staging path, then stream it into the app cache:
-        // the app itself cannot read the block device, and root writing straight
-        // into the app dir would leave a root-owned file behind.
+        // 应用自身无权读块设备；先由 root dd 到中转路径，再流式读回内存。
         val tmp = "/data/local/tmp/dtbo_dump.img"
         val code = suExit("dd", "if=$node", "of=$tmp")
         if (code != 0) throw IllegalStateException("dd failed (exit $code)")
         try {
             val pull = ProcessBuilder("su", "-c", "cat $tmp").start()
-            val exit = try {
-                pull.inputStream.use { input ->
-                    targetFile.outputStream().use { output -> input.copyTo(output) }
-                }
-                pull.waitFor()
+            val bytes = try {
+                pull.inputStream.use { it.readBytes() }
             } finally {
+                pull.waitFor()
                 pull.destroy()
             }
-            if (exit != 0 || !targetFile.exists() || targetFile.length() == 0L) {
-                targetFile.delete()
-                throw IllegalStateException("copy out failed (exit $exit)")
-            }
+            if (bytes.isEmpty()) throw IllegalStateException("copy out failed")
+            return DtboSnapshot(node, bytes)
         } finally {
             suExit("rm", "-f", tmp)
         }
-        return node
+    }
+
+    /**
+     * Dumps the dtbo partition to [targetFile] as root via `dd`.
+     * Returns the node the dump came from; throws on any failure.
+     * 保留给需要落盘镜像的场景（备份、刷入前备份）。
+     */
+    fun dumpDtbo(targetFile: File): String {
+        val snapshot = readDtboBytes()
+        targetFile.parentFile?.mkdirs()
+        targetFile.writeBytes(snapshot.bytes)
+        return snapshot.node
     }
 
     /**

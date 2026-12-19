@@ -1,12 +1,11 @@
 package com.firefly.opendtbo
 
 /**
- * 一次 dtbo 读取的结果：来源节点、落盘位置与大小。
- *
- * 放在独立文件里，避免被页面文件的移动/删除连带影响。
+ * 一次 dtbo 读取的结果：来源节点、常驻运行内存的原始字节与大小。
+ * 启动时静默读取后不再落盘，整个应用生命周期内复用这份内存数据。
  */
 data class DtboDumpInfo(
     val node: String,
-    val file: String,
+    val bytes: ByteArray,
     val sizeBytes: Long,
 )

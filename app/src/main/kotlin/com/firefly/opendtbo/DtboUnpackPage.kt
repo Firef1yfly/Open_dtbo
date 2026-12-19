@@ -5,40 +5,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import com.firefly.opendtbo.device.AvbInfo
-import com.firefly.opendtbo.device.AvbParser
 
 /** dtbo 解包结果：只展示 AVB 校验、版本、分区等核心信息。 */
 @Composable
 fun DtboUnpackPage(innerPadding: PaddingValues) {
     val dump = AppState.dtboDump
     val table = AppState.dtboTable
-
-    // AVB 校验要流式算一遍分区摘要（24 MB），放进 IO 线程并缓存结果。
-    val avb by produceState<AvbInfo?>(initialValue = AppState.avbInfo, key1 = dump?.file) {
-        val cached = AppState.avbInfo
-        if (cached != null || dump == null) {
-            value = cached
-            return@produceState
-        }
-        val parsed = withContext(Dispatchers.IO) { AvbParser.parse(java.io.File(dump.file)) }
-        AppState.avbInfo = parsed
-        value = parsed
-    }
+    // AVB 校验已在启动时静默读取阶段基于内存字节完成，这里只取缓存。
+    val avb = AppState.avbInfo
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
@@ -49,7 +30,7 @@ fun DtboUnpackPage(innerPadding: PaddingValues) {
                 SmallTitle(text = "解包")
                 Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Text(
-                        text = "本次启动尚未读取 dtbo 分区，请回到「屏幕」页重新进入以读取。",
+                        text = AppState.dtboLoadState ?: "本次启动未能读取 dtbo 分区。",
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -104,25 +85,26 @@ fun DtboUnpackPage(innerPadding: PaddingValues) {
         }
 
         if (avb?.present == true) {
-            if (avb!!.properties.isNotEmpty()) {
+            val avbInfo = avb
+            if (avbInfo.properties.isNotEmpty()) {
                 item(key = "avb_prop_title") {
                     SmallTitle(text = "AVB 属性")
                 }
                 item(key = "avb_prop_card") {
                     Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                        avb!!.properties.forEach { (key, value) ->
+                        avbInfo.properties.forEach { (key, value) ->
                             BasicComponent(title = key.substringAfterLast('.'), summary = value)
                         }
                     }
                 }
             }
-            if (avb!!.chainPartitions.isNotEmpty()) {
+            if (avbInfo.chainPartitions.isNotEmpty()) {
                 item(key = "avb_chain_title") {
                     SmallTitle(text = "链式分区")
                 }
                 item(key = "avb_chain_card") {
                     Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                        avb!!.chainPartitions.forEach { name ->
+                        avbInfo.chainPartitions.forEach { name ->
                             BasicComponent(title = name, summary = "由该镜像继续校验")
                         }
                     }
@@ -135,7 +117,7 @@ fun DtboUnpackPage(innerPadding: PaddingValues) {
         }
         item(key = "table_card") {
             Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                BasicComponent(title = "文件", summary = dump.file)
+                BasicComponent(title = "来源分区", summary = dump.node)
                 BasicComponent(title = "大小", summary = formatBytes(dump.sizeBytes))
                 BasicComponent(title = "表头 magic", summary = table.magicText)
                 BasicComponent(title = "dtbo 版本", summary = "${table.version}")

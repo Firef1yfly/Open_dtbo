@@ -70,8 +70,14 @@ object DtboParser {
      *
      * Throws [IllegalArgumentException] when the file is not a dtbo image.
      */
-    fun parse(image: File, extractDir: File? = null): DtboTable {
-        val bytes = image.readBytes()
+    fun parse(image: File, extractDir: File? = null): DtboTable =
+        parseBytes(image.readBytes(), extractDir)
+
+    /**
+     * 解析常驻运行内存的 dtbo 原始字节（启动时静默读取使用）。
+     * [extractDir] 给定时仍会把每个 overlay 解出为 `.dtb` 落盘。
+     */
+    fun parseBytes(bytes: ByteArray, extractDir: File? = null): DtboTable {
         if (bytes.size < 32) throw IllegalArgumentException("文件过小，不是 dtbo 镜像")
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
         val magic = buf.int

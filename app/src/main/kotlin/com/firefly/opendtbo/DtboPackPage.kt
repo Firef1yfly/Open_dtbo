@@ -1,6 +1,7 @@
 package com.firefly.opendtbo
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -191,23 +192,25 @@ fun DtboPackPage(
             summary = "选择一个历史备份，将把该备份镜像写入分区。",
             onDismissRequest = { showBackupPicker = false },
         ) {
-            backups.forEach { record ->
-                TextButton(
-                    text = "${record.name} · ${record.timeText}",
-                    onClick = {
-                        showBackupPicker = false
-                        targetBackup = record
-                        showSlotPicker = true
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (backups.isEmpty()) {
-                Text(
-                    text = "暂无历史备份",
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                backups.forEach { record ->
+                    TextButton(
+                        text = "${record.name} · ${record.timeText}",
+                        onClick = {
+                            showBackupPicker = false
+                            targetBackup = record
+                            showSlotPicker = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (backups.isEmpty()) {
+                    Text(
+                        text = "暂无历史备份",
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
             }
         }
     }
@@ -220,15 +223,17 @@ fun DtboPackPage(
             summary = "回滚镜像将写入所选槽位的 dtbo 分区。",
             onDismissRequest = { showSlotPicker = false },
         ) {
-            TextButton(text = "槽位 _a", onClick = {
-                showSlotPicker = false; targetSlot = "a"; showWarn = true
-            }, modifier = Modifier.fillMaxWidth())
-            TextButton(text = "槽位 _b", onClick = {
-                showSlotPicker = false; targetSlot = "b"; showWarn = true
-            }, modifier = Modifier.fillMaxWidth())
-            TextButton(text = "当前槽（自动）", onClick = {
-                showSlotPicker = false; targetSlot = null; showWarn = true
-            }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary())
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(text = "槽位 _a", onClick = {
+                    showSlotPicker = false; targetSlot = "a"; showWarn = true
+                }, modifier = Modifier.fillMaxWidth())
+                TextButton(text = "槽位 _b", onClick = {
+                    showSlotPicker = false; targetSlot = "b"; showWarn = true
+                }, modifier = Modifier.fillMaxWidth())
+                TextButton(text = "当前槽（自动）", onClick = {
+                    showSlotPicker = false; targetSlot = null; showWarn = true
+                }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary())
+            }
         }
     }
 
