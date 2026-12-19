@@ -48,7 +48,7 @@ object BatteryCollector {
             hint = "设计标称的最低电压，单位 µV", range = 1L..30_000_000L,
         ),
         NodeSpec(
-            key = "voltage_empty", label = "关机电压", unit = "µV",
+            key = "voltage_empty", label = "sysfs 关机电压", unit = "µV",
             paths = listOf(
                 "/sys/class/power_supply/battery/voltage_empty",
                 "/sys/class/power_supply/bms/voltage_empty",

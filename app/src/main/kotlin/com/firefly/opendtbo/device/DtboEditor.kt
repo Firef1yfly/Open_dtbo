@@ -6,6 +6,29 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.Locale
 
+/**
+ * 关机电压在 dtbo 里的位置：节点路径 + 属性名 + 当前原始值（u32）。
+ * 同一含义可能出现在多个节点（如 mca_qcom_subpmic_proxy 的 qcom,shutdown-voltage
+ * 与 strategy-fg 的 vcutoff_sw/vcutoff_fw），全部列出以便统一改写。
+ */
+data class ShutdownVoltageProp(
+    val node: String,
+    val name: String,
+    val value: Long,
+)
+
+/** 关机电压读取结果。 */
+data class ShutdownVoltageInfo(
+    val props: List<ShutdownVoltageProp>,
+) {
+    /** 是否读到至少一个可改属性。 */
+    val found: Boolean get() = props.isNotEmpty()
+
+    /** 主要展示值：优先 mca_qcom_subpmic_proxy 的 shutdown-voltage。 */
+    val primary: ShutdownVoltageProp? get() =
+        props.firstOrNull { it.name == "qcom,shutdown-voltage" } ?: props.firstOrNull()
+}
+
 /** 面板上可调的三类数值。 */
 data class PanelTuning(
     /** 面板节点路径，例如 `/fragment@113/__overlay__/qcom,mdss_dsi_o10u_42_02_0a_dsc_vid`。 */
@@ -29,8 +52,11 @@ data class PanelPatch(
     val dfps: List<Int>? = null,
     val framerate: Int? = null,
     val clockrate: Long? = null,
+    /** 关机电压目标值（原始 u32，如 0x9c4=2500）；null 表示不改。 */
+    val shutdownVoltage: Long? = null,
 ) {
-    val isEmpty: Boolean get() = dfps == null && framerate == null && clockrate == null
+    val isEmpty: Boolean get() =
+        dfps == null && framerate == null && clockrate == null && shutdownVoltage == null
 }
 
 /** 打包结果。 */
@@ -66,6 +92,15 @@ object DtboEditor {
     private const val PROP_WIDTH = "qcom,mdss-dsi-panel-width"
     private const val PROP_HEIGHT = "qcom,mdss-dsi-panel-height"
     private const val PROP_PANEL_NAME = "qcom,mdss-dsi-panel-name"
+
+    // 关机电压相关属性（图中 OS3.30x 的解法）：
+    // mca_qcom_subpmic_proxy 的 qcom,shutdown-voltage 与 strategy-fg 的
+    // vcutoff_sw / vcutoff_fw，统一拉低到 0x9c4（2.5V）。
+    private val SHUTDOWN_VOLTAGE_PROPS = listOf(
+        "qcom,shutdown-voltage",
+        "vcutoff_sw",
+        "vcutoff_fw",
+    )
 
     /** 读取当前镜像里活跃面板的可调参数；找不到面板时返回 null。 */
     fun read(image: File, activePanel: String?): PanelTuning? {
@@ -126,6 +161,36 @@ object DtboEditor {
     }
 
     /**
+     * 从镜像里读取关机电压相关属性（按属性名全树搜索，不限面板节点）。
+     * 这些属性分散在电源管理节点里，用属性名匹配最稳妥。必须在 IO 线程调用。
+     */
+    fun readShutdownVoltage(image: File): ShutdownVoltageInfo {
+        val bytes = try {
+            image.readBytes()
+        } catch (_: Exception) {
+            return ShutdownVoltageInfo(emptyList())
+        }
+        val overlay = firstOverlayRange(bytes) ?: return ShutdownVoltageInfo(emptyList())
+        val props = collectProperties(bytes, overlay.first, overlay.second)
+        val found = mutableListOf<ShutdownVoltageProp>()
+        props.forEach { (path, list) ->
+            if (path.startsWith("/__local_fixups__") || path.startsWith("/__symbols__")) return@forEach
+            list.forEach { prop ->
+                if (prop.name in SHUTDOWN_VOLTAGE_PROPS && prop.length == 4) {
+                    found.add(
+                        ShutdownVoltageProp(
+                            node = path,
+                            name = prop.name,
+                            value = readU32(bytes, prop.valueOffset).toLong() and 0xFFFFFFFFL,
+                        ),
+                    )
+                }
+            }
+        }
+        return ShutdownVoltageInfo(found)
+    }
+
+    /**
      * 把 [patch] 应用到 [source]，写出新的 dtbo 镜像到 [output]。
      *
      * 数值类属性只改字节、不改长度；DFPS 档位数量变化时会在 struct 块里
@@ -143,13 +208,39 @@ object DtboEditor {
         val table = readTable(bytes)
             ?: return Result.failure(IllegalArgumentException("不是有效的 dtbo 镜像"))
         val props = collectProperties(bytes, table.blobStart, table.blobEnd)
-        val wanted = normalizePanelToken(activePanel)
         fun isMetadataPath(path: String): Boolean =
             path.startsWith("/__local_fixups__") || path.startsWith("/__symbols__")
 
-        val panelNode = props.keys.firstOrNull { path ->
-            !isMetadataPath(path) && path.trimEnd('/').substringAfterLast('/') == wanted
-        } ?: return Result.failure(IllegalArgumentException("镜像里找不到面板节点：$wanted"))
+        // 关机电压：按属性名全树就地改写定长 u32，与面板节点无关，先处理。
+        var shutdownCount = 0
+        patch.shutdownVoltage?.let { value ->
+            if (value < 0 || value > 0xFFFFFFFFL) {
+                return Result.failure(IllegalArgumentException("关机电压超出 u32 范围"))
+            }
+            props.forEach { (path, list) ->
+                if (isMetadataPath(path)) return@forEach
+                list.forEach { prop ->
+                    if (prop.name in SHUTDOWN_VOLTAGE_PROPS && prop.length == 4) {
+                        writeU32(bytes, prop.valueOffset, value.toInt())
+                        shutdownCount++
+                    }
+                }
+            }
+            if (shutdownCount == 0) {
+                return Result.failure(IllegalArgumentException("镜像里找不到关机电压节点（qcom,shutdown-voltage / vcutoff_sw / vcutoff_fw）"))
+            }
+        }
+
+        // 面板相关改动才需要定位面板节点；只改关机电压时跳过。
+        val needPanel = patch.dfps != null || patch.framerate != null || patch.clockrate != null
+        val wanted = normalizePanelToken(activePanel)
+        val panelNode = if (needPanel) {
+            props.keys.firstOrNull { path ->
+                !isMetadataPath(path) && path.trimEnd('/').substringAfterLast('/') == wanted
+            } ?: return Result.failure(IllegalArgumentException("镜像里找不到面板节点：$wanted"))
+        } else {
+            ""
+        }
 
         val own = props[panelNode].orEmpty()
         val timingNode = props.entries.firstOrNull { (path, list) ->
@@ -201,7 +292,14 @@ object DtboEditor {
         return try {
             output.parentFile?.mkdirs()
             output.writeBytes(bytes)
-            val editText = if (resized) "已改写属性并调整了档位数量" else "已就地改写属性"
+            val editText = buildString {
+                if (shutdownCount > 0) append("已改关机电压 $shutdownCount 处")
+                if (patch.dfps != null || patch.framerate != null || patch.clockrate != null) {
+                    if (isNotEmpty()) append("、")
+                    append(if (resized) "面板属性并调整了档位数量" else "面板属性")
+                }
+                if (isEmpty()) append("已就地改写属性")
+            }
             val detail = when (resealed) {
                 true -> "$editText，并重算了 AVB 摘要（ALGORITHM=NONE）"
                 false -> "$editText；镜像带签名，AVB 摘要未重算，刷入后校验会失败"

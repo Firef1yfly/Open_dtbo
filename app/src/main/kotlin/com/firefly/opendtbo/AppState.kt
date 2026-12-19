@@ -20,6 +20,7 @@ import com.firefly.opendtbo.device.PackResult
 import com.firefly.opendtbo.device.PanelPatch
 import com.firefly.opendtbo.device.PanelTuning
 import com.firefly.opendtbo.device.ScreenMetrics
+import com.firefly.opendtbo.device.ShutdownVoltageInfo
 import com.firefly.opendtbo.device.ScreenMetricsCollector
 import java.io.File
 
@@ -44,8 +45,11 @@ object AppState {
     /** 当前活跃面板的刷新率参数，读自 [dtboDump]。 */
     var panelTuning: PanelTuning? by mutableStateOf(null)
 
-    /** 用户在刷新率页里做的改动，打包时写进镜像。 */
+    /** 用户在刷新率页/电池页里做的改动，打包时写进镜像。 */
     var panelPatch: PanelPatch by mutableStateOf(PanelPatch())
+
+    /** 从 dtbo 读到的关机电压节点；随 dtboDump 一起刷新。 */
+    var shutdownVoltage: ShutdownVoltageInfo? by mutableStateOf(null)
 
     /** 最近一次打包产物；null 表示还没打包。 */
     var packedImage: PackResult? by mutableStateOf(null)
@@ -109,6 +113,7 @@ object AppState {
                     // A new dump invalidates anything derived from the old one.
                     avbInfo = null
                     panelTuning = tuning
+                    shutdownVoltage = DtboEditor.readShutdownVoltage(image)
                     panelPatch = PanelPatch()
                     packedImage = null
                 }

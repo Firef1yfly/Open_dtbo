@@ -262,10 +262,11 @@ fun DtboPage(
 
 /** 把待写入的改动渲染成一行摘要。 */
 private fun PanelPatch.describe(): String {
-    if (isEmpty) return "无（请在「刷新率管理」里调整）"
+    if (isEmpty) return "无（请在「刷新率管理」或「电池和充电」里调整）"
     val parts = mutableListOf<String>()
     dfps?.let { parts += "DFPS ${it.joinToString("/")}" }
     framerate?.let { parts += "最高 ${it}Hz" }
     clockrate?.let { parts += "面板频率 ${DtboEditor.clockrateLabel(it)}" }
+    shutdownVoltage?.let { parts += "关机电压 0x${it.toInt().toString(16).uppercase()}" }
     return parts.joinToString(" · ")
 }

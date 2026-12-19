@@ -48,7 +48,10 @@ fun BatteryPage(innerPadding: PaddingValues) {
     var groups by remember { mutableStateOf(AppState.batteryGroups) }
     var editing by remember { mutableStateOf<BatteryNode?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    var editingShutdown by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val shutdown = AppState.shutdownVoltage
+    val shutdownPatch = AppState.panelPatch.shutdownVoltage
 
     LaunchedEffect(Unit) {
         if (groups == null) {
@@ -67,6 +70,44 @@ fun BatteryPage(innerPadding: PaddingValues) {
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp),
             )
+        }
+        // 关机电压走 dtbo 设备树修改（图中方案），与 sysfs 节点分开。
+        item(key = "shutdown_voltage_title") {
+            SmallTitle(text = "关机电压（dtbo）")
+        }
+        item(key = "shutdown_voltage_card") {
+            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                if (shutdown != null && shutdown.found) {
+                    val primary = shutdown.primary
+                    ArrowPreference(
+                        title = "关机电压",
+                        summary = if (shutdownPatch != null) {
+                            "0x${shutdownPatch.toInt().toString(16).uppercase()} → 待打包刷入"
+                        } else {
+                            "0x${primary!!.value.toInt().toString(16).uppercase()} (${primary.value} μV)"
+                        },
+                        onClick = { editingShutdown = true },
+                    )
+                    shutdown.props.forEach { prop ->
+                        BasicComponent(
+                            title = prop.name,
+                            summary = "0x${prop.value.toInt().toString(16).uppercase()} · ${prop.node}",
+                        )
+                    }
+                    Text(
+                        text = "关机电压在 dtbo 设备树里（qcom,shutdown-voltage / vcutoff_sw / vcutoff_fw）。" +
+                            "修改后请到「DTBO 分区」页打包并刷入才生效。图中方案把三处统一拉低到 0x9c4（2.5V）。",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    )
+                } else {
+                    BasicComponent(
+                        title = "关机电压",
+                        summary = "未读取到：请先在「DTBO 分区」页读取分区镜像",
+                    )
+                }
+            }
         }
         if (message != null) {
             item(key = "battery_message") {
@@ -119,6 +160,82 @@ fun BatteryPage(innerPadding: PaddingValues) {
                 }
             },
         )
+    }
+
+    if (editingShutdown && shutdown != null && shutdown.found) {
+        val primary = shutdown.primary!!
+        ShutdownVoltageDialog(
+            current = shutdownPatch ?: primary.value,
+            onDismiss = { editingShutdown = false },
+            onConfirm = { value ->
+                AppState.panelPatch = AppState.panelPatch.copy(shutdownVoltage = value)
+                message = "关机电压已设为 0x${value.toInt().toString(16).uppercase()}，请到「DTBO 分区」页打包并刷入"
+                editingShutdown = false
+            },
+        )
+    }
+}
+
+/** 关机电压弹窗：十六进制/十进制输入，写入面板补丁等待打包。 */
+@Composable
+private fun ShutdownVoltageDialog(
+    current: Long,
+    onDismiss: () -> Unit,
+    onConfirm: (Long) -> Unit,
+) {
+    var text by remember { mutableStateOf("0x${current.toInt().toString(16).uppercase()}") }
+    val value = text.trim().removePrefix("0x").removePrefix("0X").toLongOrNull(16)
+        ?: text.trim().toLongOrNull()
+    val valid = value != null && value in 0..0xFFFFFFFFL
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        try { focusRequester.requestFocus() } catch (_: Exception) {}
+    }
+
+    WindowDialog(
+        show = true,
+        title = "修改关机电压",
+        summary = "支持十六进制（0x9c4）或十进制（2500）。三处节点（qcom,shutdown-voltage / vcutoff_sw / vcutoff_fw）会统一改写。",
+        onDismissRequest = onDismiss,
+    ) {
+        TextField(
+            value = text,
+            onValueChange = { text = it },
+            label = "关机电压（uV）",
+            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Text,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(onDone = { if (valid && value != null) onConfirm(value) }),
+            singleLine = true,
+        )
+        Text(
+            text = if (valid) {
+                "≈ ${value!! / 1000} mV · 0x${value.toInt().toString(16).uppercase()}"
+            } else {
+                "请输入 0x0–0xFFFFFFFF 范围内的值"
+            },
+            style = MiuixTheme.textStyles.footnote1,
+            color = if (valid) {
+                MiuixTheme.colorScheme.onSurfaceVariantSummary
+            } else {
+                MiuixTheme.colorScheme.error
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
+        )
+        Row(horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(20.dp))
+            TextButton(
+                text = "确定",
+                onClick = { if (valid && value != null) onConfirm(value) },
+                modifier = Modifier.weight(1f),
+                enabled = valid,
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+            )
+        }
     }
 }
 
