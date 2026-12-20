@@ -17,6 +17,41 @@ data class BatteryNode(
 )
 
 /**
+ * 活跃充电协议快照。
+ *
+ * 小米没有统一的"协议名"节点，因此组合读取：
+ * - real_type：PD / PD_PPS（判断 PD/PPS 协商态）；
+ * - usb_type / type：SDP / DCP / CDP / PD / HVDCP3P5 等端口大类；
+ * - charge_type：快充档位（Trickle / Fast / Taper，不是协议）；
+ * - adapter_id / adapter_svid：充电头身份；
+ * - power_max：协商峰值功率（W）。
+ */
+data class ChargeProtocol(
+    val realType: String?,
+    val usbType: String?,
+    val chargeType: String?,
+    val adapterId: String?,
+    val adapterSvid: String?,
+    val powerMaxWatt: String?,
+) {
+    /** 人类可读的活跃协议描述。 */
+    val summary: String get() = buildString {
+        val proto = realType?.takeIf { it.isNotBlank() && !it.equals("Unknown", true) }
+            ?: usbType?.takeIf { it.isNotBlank() }
+        append(proto ?: "未识别")
+        if (!realType.isNullOrBlank() && !usbType.isNullOrBlank() &&
+            !realType.equals(usbType, true)
+        ) append(" · $usbType")
+        val watt = powerMaxWatt?.toLongOrNull()
+        if (watt != null && watt > 0) append(" · ${watt}W")
+    }
+
+    val found: Boolean get() = listOf(
+        realType, usbType, chargeType, adapterId, adapterSvid, powerMaxWatt,
+    ).any { !it.isNullOrBlank() }
+}
+
+/**
  * 电池与充电节点采集器。
  *
  * 各机型 sysfs 路径差异很大，这里对每一项给出若干常见候选路径（高通 / 小米
@@ -175,9 +210,85 @@ object BatteryCollector {
         Group("充电", CHARGING_NODES.map(::readNode)),
     )
 
+    /**
+     * 读取当前活跃充电协议。必须在 IO 线程调用。
+     *
+     * 候选路径分两类：power_supply 标准节点与小米私有 qcom-battery 节点。
+     * 后者通过 request_vdm_cmd 是否存在来定位实际目录（不同内核挂点不同）。
+     */
+    fun collectChargeProtocol(): ChargeProtocol {
+        val usbBase = listOf(
+            "/sys/class/power_supply/usb",
+            "/sys/class/power_supply/battery",
+            "/sys/class/power_supply/qcom-battmgr-usb",
+        ).firstOrNull { suExit("test", "-d", it) == 0 }
+
+        // su 把 stderr 合并进 stdout，cat 一个不存在的节点会返回
+        // "cat: ... No such file or directory"。必须先探测可读性、再过滤错误文本，
+        // 否则会把报错当成协议值显示在界面上。
+        fun readFrom(vararg paths: String): String? {
+            for (path in paths) {
+                if (path.isBlank() || path.startsWith("null/")) continue
+                if (suExit("test", "-r", path) != 0) continue
+                val value = su("cat", path).trim()
+                if (value.isBlank()) continue
+                if (value.startsWith("cat:") ||
+                    value.contains("No such file", ignoreCase = true) ||
+                    value.contains("Permission denied", ignoreCase = true) ||
+                    value.contains("Invalid argument", ignoreCase = true)
+                ) continue
+                return value
+            }
+            return null
+        }
+
+        // 小米私有节点的挂点各机型不同：新版在 /sys/class/qcom-battery，
+        // 协商信息在 mca_strategy_pd_auth、功率在 mca_business_charger 等。
+        // 用特征节点反查父目录，避免写死某一个路径。
+        val privateDirs = buildList {
+            add("/sys/class/qcom-battery")
+            listOf("request_vdm_cmd", "adapter_id", "power_max").forEach { marker ->
+                su("find /sys/devices -name $marker 2>/dev/null")
+                    .lineSequence().map { it.trim() }.filter { it.isNotBlank() }
+                    .forEach { add(it.substringBeforeLast('/')) }
+            }
+        }.distinct()
+
+        fun readPrivate(name: String): String? =
+            readFrom(*(privateDirs.map { "$it/$name" }).toTypedArray())
+
+        val realType = readPrivate("real_type")
+        val usbType = readFrom(
+            "$usbBase/usb_type",
+            "$usbBase/type",
+        )
+        // charge_type 在 battery 下（快充档位 Trickle/Fast/Taper），不在 usb 下。
+        val chargeType = readFrom(
+            "/sys/class/power_supply/battery/charge_type",
+            "$usbBase/charge_type",
+        )
+        // 全 0 的适配器 ID/SVID 与 0W 功率表示"未协商/无意义"，不展示。
+        fun meaningfulId(value: String?): String? = value?.takeIf {
+            it.isNotBlank() && it.any { c -> c != '0' }
+        }
+        val adapterId = meaningfulId(readPrivate("adapter_id"))
+        val adapterSvid = meaningfulId(readPrivate("adapter_svid"))
+        val powerMax = readPrivate("power_max")?.takeIf { it.toLongOrNull()?.let { w -> w > 0 } == true }
+
+        return ChargeProtocol(realType, usbType, chargeType, adapterId, adapterSvid, powerMax)
+    }
+
     private fun readNode(spec: NodeSpec): BatteryNode {
         val path = resolve(spec)
-        val value = path?.let { su("cat", it) }.orEmpty()
+        val value = if (path == null) {
+            ""
+        } else if (spec.key == "current_now") {
+            // 高通电量计的 current_now 符号在不同充电态不自洽（SDP 为正、PD 快充可能为负），
+            // 且快充协商/插拔瞬间会吐出异常尖峰。连续采样取中位数滤掉尖峰。
+            medianOf(path, times = 5, intervalMs = 50)
+        } else {
+            su("cat", path).trim()
+        }
         val writable = path != null && !spec.readOnly && !spec.textNode &&
             suExit("test", "-w", path!!) == 0
         return BatteryNode(
@@ -189,6 +300,18 @@ object BatteryCollector {
             writable = writable,
             hint = spec.hint,
         )
+    }
+
+    /** 多次读取同一节点取中位数，滤掉瞬时尖峰。必须在 IO 线程调用。 */
+    private fun medianOf(path: String, times: Int, intervalMs: Long): String {
+        val samples = mutableListOf<Long>()
+        repeat(times) { i ->
+            su("cat", path).trim().toLongOrNull()?.let { samples.add(it) }
+            if (i < times - 1) Thread.sleep(intervalMs)
+        }
+        if (samples.isEmpty()) return ""
+        samples.sort()
+        return samples[samples.size / 2].toString()
     }
 
     /** 写入一个节点，返回是否成功。必须在 IO 线程调用。 */

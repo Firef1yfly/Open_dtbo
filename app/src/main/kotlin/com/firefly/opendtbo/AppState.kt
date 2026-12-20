@@ -11,6 +11,8 @@ import com.firefly.opendtbo.device.AvbParser
 import com.firefly.opendtbo.device.BatteryCollector
 import com.firefly.opendtbo.device.DtboBackupManager
 import com.firefly.opendtbo.device.BatteryNode
+import com.firefly.opendtbo.device.ChargeInfo
+import com.firefly.opendtbo.device.ChargeProtocol
 import com.firefly.opendtbo.device.DeviceInfo
 import com.firefly.opendtbo.device.DeviceInfoCollector
 import com.firefly.opendtbo.device.DtboEditor
@@ -59,11 +61,17 @@ object AppState {
     /** 从 dtbo 读到的关机电压节点；随 dtboDump 一起刷新。 */
     var shutdownVoltage: ShutdownVoltageInfo? by mutableStateOf(null)
 
+    /** 从 dtbo 读到的充电功率/电流/温控属性；随 dtboDump 一起刷新。 */
+    var chargeInfo: ChargeInfo? by mutableStateOf(null)
+
     /** 最近一次打包产物；null 表示还没打包。 */
     var packedImage: PackResult? by mutableStateOf(null)
 
     /** 电池/充电节点分组，进入电池页或刷新时采集，进程内缓存。 */
     var batteryGroups: List<BatteryCollector.Group>? by mutableStateOf(null)
+
+    /** 当前活跃充电协议快照，进入电池页或刷新时采集，进程内缓存。 */
+    var chargeProtocol: ChargeProtocol? by mutableStateOf(null)
 
     /** 首次进入电池页点击前是否弹过警告（进程内，每次启动重置）。 */
     var batteryWarningShown: Boolean by mutableStateOf(false)
@@ -79,6 +87,14 @@ object AppState {
         if (!force && batteryGroups != null) return batteryGroups!!
         val fresh = withContext(Dispatchers.IO) { BatteryCollector.collect() }
         batteryGroups = fresh
+        return fresh
+    }
+
+    /** 采集活跃充电协议（IO 线程），可选强制刷新。 */
+    suspend fun ensureChargeProtocol(force: Boolean = false): ChargeProtocol {
+        if (!force && chargeProtocol != null) return chargeProtocol!!
+        val fresh = withContext(Dispatchers.IO) { BatteryCollector.collectChargeProtocol() }
+        chargeProtocol = fresh
         return fresh
     }
 
@@ -118,6 +134,7 @@ object AppState {
                 val tuning = DtboEditor.readBytes(bytes, deviceInfo?.panelToken)
                 val avb = AvbParser.parseBytes(bytes)
                 val shutdown = DtboEditor.readShutdownVoltageBytes(bytes)
+                val charge = DtboEditor.readChargeInfoBytes(bytes)
                 // 首次读取时自动保存一份原版（官方）备份，供后续恢复；只读预览模式跳过。
                 if (!previewOnly) DtboBackupManager.ensureOfficial(appContext)
                 withContext(Dispatchers.Main) {
@@ -126,6 +143,7 @@ object AppState {
                     avbInfo = avb
                     panelTuning = tuning
                     shutdownVoltage = shutdown
+                    chargeInfo = charge
                     panelPatch = PanelPatch()
                     packedImage = null
                     dtboLoadState = null

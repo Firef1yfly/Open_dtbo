@@ -29,6 +29,106 @@ data class ShutdownVoltageInfo(
         props.firstOrNull { it.name == "qcom,shutdown-voltage" } ?: props.firstOrNull()
 }
 
+/** 充电功率/电流/温控 u32 属性的语义单位。 */
+enum class ChargeUnit {
+    MILLIWATT,  // 毫瓦（quick_charge.max_power）
+    WATT,       // 瓦（protocol_pd_class.max_power，协商声明值）
+    MILLIAMP,   // 毫安（单值电流限制）
+    CELSIUS,    // 摄氏度
+    TABLE,      // 温控电流表（15 档×10 列）
+    CURRENT_ARRAY, // 电流数组（如 div_max_curr 3 元素 mA），定长就地改写
+}
+
+/**
+ * 充电策略里一个可改的 u32 属性：节点路径 + 属性名 + 当前值 + 单位。
+ * [key] 作为补丁定位符，打包时按它精确匹配，避免同名属性被一改全改。
+ * 数组类属性（如 wired_thermal）用 [values] 保存全部 u32，[value] 恒为 -1。
+ */
+data class ChargeProp(
+    val node: String,
+    val name: String,
+    val value: Long,
+    val unit: ChargeUnit,
+    /** 界面分组：功率上限 / 协议电流 / 温度保护。 */
+    val group: ChargeGroup,
+    /** 数组类属性的全部 u32 值；单值属性为空。 */
+    val values: List<Long> = emptyList(),
+) {
+    val key: String get() = "$node|$name"
+    /** 数组类属性（温控表 / 电流数组）都用 values 保存全部 u32，需弹多值输入窗。 */
+    val isArray: Boolean get() = unit == ChargeUnit.TABLE || unit == ChargeUnit.CURRENT_ARRAY
+    /** 兼容旧调用：是否走表格输入弹窗。 */
+    val isTable: Boolean get() = isArray
+
+    /** 友好展示名。 */
+    val label: String get() = LABELS[name] ?: name
+
+    /** 原始值 + 人类可读换算。 */
+    fun display(): String = when (unit) {
+        ChargeUnit.MILLIWATT -> "$value mW (%.1f W)".format(value / 1000.0)
+        ChargeUnit.WATT -> "$value W（协商声明值）"
+        ChargeUnit.MILLIAMP -> "$value mA"
+        ChargeUnit.CELSIUS -> "$value °C"
+        ChargeUnit.TABLE -> "温控电流表 ${values.size} 项（${values.size / 10} 档×10 列）"
+        ChargeUnit.CURRENT_ARRAY -> "电流数组 ${values.size} 项：${values.joinToString("/")} mA"
+    }
+
+    /** 把人类可读数值换算回 u32 原始值。 */
+    fun toRaw(human: Double): Long = when (unit) {
+        ChargeUnit.MILLIWATT -> (human * 1000).toLong()
+        ChargeUnit.WATT, ChargeUnit.MILLIAMP, ChargeUnit.CELSIUS -> human.toLong()
+        ChargeUnit.TABLE, ChargeUnit.CURRENT_ARRAY -> human.toLong()
+    }
+
+    /** 输入提示：单位与推荐范围。 */
+    val hint: String get() = when (unit) {
+        ChargeUnit.MILLIWATT -> "输入功率上限，单位 mW（如 67000 = 67W），也支持带小数点的 W（如 67）"
+        ChargeUnit.WATT -> "这是充电头协商的功率声明值（如 90），改它通常不会改变实际充电速度；真正的限流请改下方电流项。单位 W。"
+        ChargeUnit.MILLIAMP -> "输入电流上限，单位 mA（如 3000 = 3A）"
+        ChargeUnit.CELSIUS -> "输入温度阈值，单位 °C（如 45）"
+        ChargeUnit.TABLE -> "温控电流表：共 ${values.size} 个十进制 mA 值，空格分隔。必须保持 ${values.size} 个不变。每 10 个为一组（电压-温度档），请勿随意改动顺序。"
+        ChargeUnit.CURRENT_ARRAY -> "分流电流数组：共 ${values.size} 个十进制 mA 值，空格分隔。必须保持 ${values.size} 个不变。这是决定实际充电速度的关键项，改动前请了解双电芯分流含义。"
+    }
+
+    companion object {
+        val LABELS = mapOf(
+            "max_power" to "协商功率声明值",
+            "in_sdp" to "SDP 输入电流上限",
+            "in_dcp" to "DCP 输入电流上限",
+            "in_cdp" to "CDP 输入电流上限",
+            "in_hvdcp" to "HVDCP 输入电流上限",
+            "in_hvdcp3" to "HVDCP3 输入电流上限",
+            "in_hvdcp3p5" to "HVDCP3+ 输入电流上限",
+            "in_pd" to "PD 输入电流上限",
+            "in_float" to "悬浮充电输入电流上限",
+            "qc3_max_ibus_limit" to "QC3.0 输入电流上限",
+            "qc3p5_max_ibus_limit" to "QC3+ 输入电流上限",
+            "qc3_ibat_max_limit" to "QC3.0 电池电流上限",
+            "qc3p5_ibat_max_limit" to "QC3+ 电池电流上限",
+            "div_max_curr" to "分流最大电流数组",
+            "div_single_curr" to "单路最大电流数组",
+            "die_temp_max" to "充电 IC 温度上限",
+            "adp_temp_max" to "适配器温度上限",
+            "ffc_temp_low" to "FFC 快充最低温度",
+            "ffc_temp_high" to "FFC 快充最高温度",
+            "wired_thermal" to "有线充电温控表",
+        )
+    }
+}
+
+/** 充电属性分组。 */
+enum class ChargeGroup { POWER, CURRENT, TEMPERATURE }
+
+
+/** 充电功率/温控属性读取结果。 */
+data class ChargeInfo(
+    val props: List<ChargeProp>,
+) {
+    val found: Boolean get() = props.isNotEmpty()
+    fun byKey(key: String): ChargeProp? = props.firstOrNull { it.key == key }
+    fun byGroup(group: ChargeGroup): List<ChargeProp> = props.filter { it.group == group }
+}
+
 /** 面板上可调的三类数值。 */
 data class PanelTuning(
     /** 面板节点路径，例如 `/fragment@113/__overlay__/qcom,mdss_dsi_o10u_42_02_0a_dsc_vid`。 */
@@ -54,9 +154,17 @@ data class PanelPatch(
     val clockrate: Long? = null,
     /** 关机电压目标值（原始 u32，单位 mV，如 0x9c4=2500mV=2.5V）；null 表示不改。 */
     val shutdownVoltage: Long? = null,
+    /**
+     * 充电功率/温控改写：key（"节点路径|属性名"）-> 目标 u32 原始值。
+     * 用 key 精确定位，避免同名 max_power 被一改全改。
+     */
+    val chargeValues: Map<String, Long> = emptyMap(),
+    /** 数组类充电属性改写：key -> 新的 u32 列表（长度必须与原值一致）。 */
+    val chargeTables: Map<String, List<Long>> = emptyMap(),
 ) {
     val isEmpty: Boolean get() =
-        dfps == null && framerate == null && clockrate == null && shutdownVoltage == null
+        dfps == null && framerate == null && clockrate == null &&
+            shutdownVoltage == null && chargeValues.isEmpty() && chargeTables.isEmpty()
 }
 
 /** 打包结果。 */
@@ -99,6 +207,46 @@ object DtboEditor {
         "qcom,shutdown-voltage",
         "vcutoff_sw",
         "vcutoff_fw",
+    )
+
+    // 充电功率/电流/温控：这些都是定长 u32 属性，可就地改写。
+    // 单位依据：官方 OSS dtsi 多机型交叉验证（max_power 在 quick_charge 是 mW、
+    // 在 protocol_pd_class / 无线策略是 W；in_*/qc*_ibus_limit 是 mA；温度是 °C）。
+    // 该设备 support_wireless=0，故不纳入无线充节点（对用户无意义）。
+    private data class ChargeSpec(
+        val nodeSuffix: String,
+        val name: String,
+        val unit: ChargeUnit,
+        val group: ChargeGroup,
+    )
+
+    private val CHARGE_SPECS = listOf(
+        // 协商功率声明值（改它通常不改变实际速度，真正的限流在下面的电流项）
+        ChargeSpec("mca_strategy_quick_charge", "max_power", ChargeUnit.MILLIWATT, ChargeGroup.POWER),
+        ChargeSpec("mca_protocol_pd_class", "max_power", ChargeUnit.WATT, ChargeGroup.POWER),
+        // 各协议输入电流（mA）
+        ChargeSpec("mca_strategy_buckchg_class", "in_sdp", ChargeUnit.MILLIAMP, ChargeGroup.CURRENT),
+        ChargeSpec("mca_strategy_buckchg_class", "in_dcp", ChargeUnit.MILLIAMP, ChargeGroup.CURRENT),
+        ChargeSpec("mca_strategy_buckchg_class", "in_cdp", ChargeUnit.MILLIAMP, ChargeGroup.CURRENT),
+        ChargeSpec("mca_strategy_buckchg_class", "in_hvdcp", ChargeUnit.MILLIAMP, ChargeGroup.CURRENT),
+        ChargeSpec("mca_strategy_buckchg_class", "in_hvdcp3", ChargeUnit.MILLIAMP, ChargeGroup.CURRENT),
+        ChargeSpec("mca_strategy_buckchg_class", "in_hvdcp3p5", ChargeUnit.MILLIAMP, ChargeGroup.CURRENT),
+        ChargeSpec("mca_strategy_buckchg_class", "in_pd", ChargeUnit.MILLIAMP, ChargeGroup.CURRENT),
+        ChargeSpec("mca_strategy_buckchg_class", "in_float", ChargeUnit.MILLIAMP, ChargeGroup.CURRENT),
+        ChargeSpec("mca_strategy_quick_charge", "qc3_max_ibus_limit", ChargeUnit.MILLIAMP, ChargeGroup.CURRENT),
+        ChargeSpec("mca_strategy_quick_charge", "qc3p5_max_ibus_limit", ChargeUnit.MILLIAMP, ChargeGroup.CURRENT),
+        ChargeSpec("mca_strategy_quick_charge", "qc3_ibat_max_limit", ChargeUnit.MILLIAMP, ChargeGroup.CURRENT),
+        ChargeSpec("mca_strategy_quick_charge", "qc3p5_ibat_max_limit", ChargeUnit.MILLIAMP, ChargeGroup.CURRENT),
+        // 分流电流数组（双电芯/多电荷泵，决定实际功率的核心项）：3 元素 mA 数组。
+        ChargeSpec("mca_strategy_quick_charge", "div_max_curr", ChargeUnit.CURRENT_ARRAY, ChargeGroup.CURRENT),
+        ChargeSpec("mca_strategy_quick_charge", "div_single_curr", ChargeUnit.CURRENT_ARRAY, ChargeGroup.CURRENT),
+        // 温度保护
+        ChargeSpec("mca_strategy_quick_charge", "die_temp_max", ChargeUnit.CELSIUS, ChargeGroup.TEMPERATURE),
+        ChargeSpec("mca_strategy_quick_charge", "adp_temp_max", ChargeUnit.CELSIUS, ChargeGroup.TEMPERATURE),
+        ChargeSpec("mca_strategy_buckchg_class", "ffc_temp_low", ChargeUnit.CELSIUS, ChargeGroup.TEMPERATURE),
+        ChargeSpec("mca_strategy_buckchg_class", "ffc_temp_high", ChargeUnit.CELSIUS, ChargeGroup.TEMPERATURE),
+        // 硬件温控主表：15 档 × 10 列 mA 值，定长数组，可就地改写。
+        ChargeSpec("mca_charger_thermal", "wired_thermal", ChargeUnit.TABLE, ChargeGroup.TEMPERATURE),
     )
 
     /** 读取当前镜像里活跃面板的可调参数；找不到面板时返回 null。 */
@@ -193,6 +341,45 @@ object DtboEditor {
         return ShutdownVoltageInfo(found)
     }
 
+    /** 从运行内存中的 dtbo 字节读取充电功率/温控属性。 */
+    fun readChargeInfoBytes(bytes: ByteArray): ChargeInfo {
+        val overlay = firstOverlayRange(bytes) ?: return ChargeInfo(emptyList())
+        val props = collectProperties(bytes, overlay.first, overlay.second)
+        val found = mutableListOf<ChargeProp>()
+        props.forEach { (path, list) ->
+            if (path.startsWith("/__local_fixups__") || path.startsWith("/__symbols__")) return@forEach
+            val node = path.trimEnd('/')
+            list.forEach { prop ->
+                val spec = CHARGE_SPECS.firstOrNull { s ->
+                    node.endsWith(s.nodeSuffix) && prop.name == s.name &&
+                        (if (s.unit == ChargeUnit.TABLE || s.unit == ChargeUnit.CURRENT_ARRAY)
+                            prop.length % 4 == 0 && prop.length > 0
+                        else prop.length == 4)
+                }
+                if (spec != null) {
+                    val isArray = spec.unit == ChargeUnit.TABLE || spec.unit == ChargeUnit.CURRENT_ARRAY
+                    val values = if (isArray) {
+                        (0 until prop.length / 4).map { i ->
+                            readU32(bytes, prop.valueOffset + i * 4).toLong() and 0xFFFFFFFFL
+                        }
+                    } else emptyList()
+                    found.add(
+                        ChargeProp(
+                            node = path,
+                            name = prop.name,
+                            value = if (isArray) -1L
+                            else readU32(bytes, prop.valueOffset).toLong() and 0xFFFFFFFFL,
+                            unit = spec.unit,
+                            group = spec.group,
+                            values = values,
+                        ),
+                    )
+                }
+            }
+        }
+        return ChargeInfo(found)
+    }
+
     /**
      * 把 [patch] 应用到 [source]，写出新的 dtbo 镜像到 [output]。
      *
@@ -246,7 +433,54 @@ object DtboEditor {
             }
         }
 
-        // 面板相关改动才需要定位面板节点；只改关机电压时跳过。
+        // 充电功率/温控：按 key（节点路径|属性名）精确定位定长 u32 就地改写。
+        var chargeCount = 0
+        if (patch.chargeValues.isNotEmpty()) {
+            props.forEach { (path, list) ->
+                if (isMetadataPath(path)) return@forEach
+                val node = path.trimEnd('/')
+                list.forEach { prop ->
+                    val key = "$node|${prop.name}"
+                    val value = patch.chargeValues[key]
+                    if (value != null && prop.length == 4) {
+                        if (value < 0 || value > 0xFFFFFFFFL) {
+                            return Result.failure(IllegalArgumentException("充电属性数值超出 u32 范围：$key"))
+                        }
+                        writeU32(bytes, prop.valueOffset, value.toInt())
+                        chargeCount++
+                    }
+                }
+            }
+        }
+
+        // 数组类充电属性（wired_thermal 温控表 / div_*_curr 电流数组）：按 key 就地改写定长 u32 数组，长度必须一致。
+        var tableCount = 0
+        if (patch.chargeTables.isNotEmpty()) {
+            props.forEach { (path, list) ->
+                if (isMetadataPath(path)) return@forEach
+                val node = path.trimEnd('/')
+                list.forEach { prop ->
+                    val key = "$node|${prop.name}"
+                    val values = patch.chargeTables[key]
+                    if (values != null) {
+                        if (prop.length % 4 != 0 || values.size != prop.length / 4) {
+                            return Result.failure(
+                                IllegalArgumentException("温控表长度不匹配：$key，应为 ${prop.length / 4} 个值"),
+                            )
+                        }
+                        values.forEachIndexed { i, value ->
+                            if (value < 0 || value > 0xFFFFFFFFL) {
+                                return Result.failure(IllegalArgumentException("温控表数值超出 u32 范围：$key[$i]"))
+                            }
+                            writeU32(bytes, prop.valueOffset + i * 4, value.toInt())
+                        }
+                        tableCount++
+                    }
+                }
+            }
+        }
+
+        // 面板相关改动才需要定位面板节点；只改关机电压/充电时跳过。
         val needPanel = patch.dfps != null || patch.framerate != null || patch.clockrate != null
         val wanted = normalizePanelToken(activePanel)
         val panelNode = if (needPanel) {
@@ -309,6 +543,10 @@ object DtboEditor {
             output.writeBytes(bytes)
             val editText = buildString {
                 if (shutdownCount > 0) append("已改关机电压 $shutdownCount 处")
+                if (chargeCount > 0 || tableCount > 0) {
+                    if (isNotEmpty()) append("、")
+                    append("已改充电功率/温控 ${chargeCount + tableCount} 处")
+                }
                 if (patch.dfps != null || patch.framerate != null || patch.clockrate != null) {
                     if (isNotEmpty()) append("、")
                     append(if (resized) "面板属性并调整了档位数量" else "面板属性")

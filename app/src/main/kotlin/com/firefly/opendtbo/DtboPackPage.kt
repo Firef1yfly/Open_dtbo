@@ -167,6 +167,7 @@ fun DtboPackPage(
                                     patch.framerate?.let { "帧率 ${it}Hz" },
                                     patch.clockrate?.let { "时钟" },
                                     patch.shutdownVoltage?.let { "关机电压 0x${it.toInt().toString(16).uppercase()}" },
+                                    patch.chargeValues.takeIf { it.isNotEmpty() }?.let { "充电改动 ${it.size} 项" },
                                 ).joinToString(" · ")
                             }
                             val result = AppState.createBackup(context, name.trim(), changes)

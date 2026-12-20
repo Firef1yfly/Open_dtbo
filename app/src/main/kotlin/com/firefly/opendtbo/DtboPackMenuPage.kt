@@ -43,6 +43,13 @@ private fun PanelPatch.describe(): String {
     framerate?.let { parts += "最高 ${it}Hz" }
     clockrate?.let { parts += "面板频率 ${DtboEditor.clockrateLabel(it)}" }
     shutdownVoltage?.let { parts += "关机电压 0x${it.toInt().toString(16).uppercase()}" }
+    if (chargeValues.isNotEmpty()) {
+        val charge = AppState.chargeInfo
+        val labels = chargeValues.keys.map { key ->
+            charge?.byKey(key)?.label ?: key.substringAfterLast('|')
+        }
+        parts += "充电改动 ${labels.size} 项（${labels.take(2).joinToString("、")}${if (labels.size > 2) "…" else ""}）"
+    }
     return parts.joinToString(" · ")
 }
 

@@ -20,3 +20,6 @@ keystore.properties
 
 # Logs
 *.log
+
+# 临时研究产物（屏幕超频等，不随发布）
+screen_oc/
