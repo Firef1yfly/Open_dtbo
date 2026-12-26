@@ -226,6 +226,20 @@ object LiveOcController {
         return hasVerifyLog(marker)
     }
 
+    /**
+     * 触发一次真实的 120Hz modeset 以激活 OC136 kprobe。
+     * 经 1035 先选 60Hz 档再选 120Hz 档，使 dsi_display_set_mode 收到
+     * fps=120/clk=1110990000 的源 mode；只有该调用能可靠驱动就地改写。
+     */
+    fun triggerSourceModeSet(): Result<Unit> {
+        val code = DeviceInfoCollector.suExitCode(
+            "service call SurfaceFlinger 1035 i32 2; sleep 1; " +
+                "service call SurfaceFlinger 1035 i32 0",
+        )
+        return if (code == 0) Result.success(Unit)
+        else Result.failure(IllegalStateException("触发显示模式切换失败（exit $code）"))
+    }
+
     /** 重启 HWC，使其重新读取 DRM 模式列表。 */
     fun restartHwc(service: String?): Result<Unit> {
         if (service.isNullOrBlank()) return Result.success(Unit)

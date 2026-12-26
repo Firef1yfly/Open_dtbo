@@ -194,22 +194,23 @@ fun LiveOcPage(
                         message = "正在应用刷新率设置…"
                         LiveOcController.applySettings(entry.settings).getOrThrow()
                     }
-                    // 首次重启 HWC 触发真实 120Hz modeset，激活 KO 的 kprobe 完成就地改写
+                    // HWC 重启只产生 early_trigger，不必然调用 dsi_display_set_mode；
+                    // 需显式触发一次 120Hz modeset 激活 KO 的 kprobe 完成就地改写
                     // （同时 REC3 保留 120Hz fallback，避免 find_mode 失败风暴）。
+                    message = "正在触发显示模式切换…"
+                    LiveOcController.triggerSourceModeSet().getOrThrow()
+                    if (!entry.verifyLog.isNullOrBlank()) {
+                        message = "正在等待显示模式改写完成…"
+                        require(LiveOcController.waitForVerifyLog(entry.verifyLog)) {
+                            "内核未完成模式改写"
+                        }
+                    }
+                    if (entry.settings.isNotEmpty()) {
+                        LiveOcController.applySettings(entry.settings).getOrThrow()
+                    }
+                    // 改写完成后重启 HWC，使其重新枚举含 135vid 的 DRM 模式列表。
                     if (!entry.restartHwc.isNullOrBlank()) {
                         message = "正在重启显示服务，系统界面将短暂重启…"
-                        LiveOcController.restartHwc(entry.restartHwc).getOrThrow()
-                        delay(6000)
-                        if (entry.settings.isNotEmpty()) {
-                            LiveOcController.applySettings(entry.settings, repeats = 3).getOrThrow()
-                        }
-                        // 改写完成后再次重启 HWC，使其重新枚举含 135vid 的 DRM 模式列表。
-                        if (!entry.verifyLog.isNullOrBlank()) {
-                            message = "正在等待显示模式改写完成…"
-                            require(LiveOcController.waitForVerifyLog(entry.verifyLog)) {
-                                "内核未完成模式改写"
-                            }
-                        }
                         LiveOcController.restartHwc(entry.restartHwc).getOrThrow()
                         delay(8000)
                         if (entry.settings.isNotEmpty()) {
