@@ -167,8 +167,9 @@ fun LiveOcPage(innerPadding: PaddingValues) {
             var savedValues: List<String>? = null
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    // 先记录启用前的设置原值，失败时精确还原（不误删原厂键）。
+                    // 先记录启用前的设置原值，失败或关闭时精确还原（不误删原厂键）。
                     savedValues = LiveOcController.readSettingsValues(entry.settings)
+                    LiveOcController.saveBaseline(context, entry.settings, savedValues)
                     cleanupResidual(entry, savedValues).getOrThrow()
                     message = "正在下载并校验模块…"
                     val ko = LiveOcCatalog.downloadKo(context.cacheDir, entry).getOrThrow()
@@ -214,39 +215,27 @@ fun LiveOcPage(innerPadding: PaddingValues) {
     fun disable(entry: LiveOcCatalog.Entry) {
         scope.launch {
             busy = true
-            message = "正在关闭临时超频…"
+            message = "正在恢复原刷新率并重启设备…"
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val previousValues = LiveOcController.readSettingsValues(entry.settings)
-                    val wasLoaded = LiveOcController.isLoaded(entry.moduleName)
-                    if (wasLoaded) {
-                        LiveOcController.unload(entry.moduleName).getOrThrow()
-                    }
-                    // 还原到启用前原值，避免误删原厂 miui_refresh_rate=120 / is_smart_fps=1。
-                    LiveOcController.restoreSettings(entry.settings, previousValues).getOrThrow()
-                    if (!entry.restartHwc.isNullOrBlank()) {
-                        message = "正在重启显示服务，系统界面将短暂重启…"
-                        LiveOcController.restartHwc(entry.restartHwc).getOrThrow()
-                        delay(2500)
+                    val previousValues = LiveOcController.loadBaseline(context, entry.settings)
+                    // 无条件先删除全部超频键，再按启用前基线写回非空值；
+                    // 没有基线时保持全部删除，绝不能把当前 135/0 当作"原值"写回。
+                    LiveOcController.restoreSettings(entry.settings).getOrThrow()
+                    if (previousValues != null) {
                         LiveOcController.restoreSettings(entry.settings, previousValues).getOrThrow()
-                    } else {
-                        delay(1000)
                     }
+                    LiveOcController.clearBaseline(context)
+                    // 就地改写只存在于运行内存，真重启可彻底清除 135Hz 模式缓存与时钟状态。
+                    LiveOcController.rebootDevice().getOrThrow()
                 }
             }
             busy = false
-            result.fold(
-                onSuccess = {
-                    state = OcState.Ready
-                    message = "已关闭，刷新率恢复系统默认"
-                    currentHz = LiveOcController.currentRefreshHz(context)
-                },
-                onFailure = {
-                    state = OcState.Error
-                    message = "关闭失败：${it.message ?: "未知错误"}"
-                    currentHz = LiveOcController.currentRefreshHz(context)
-                },
-            )
+            result.onFailure {
+                state = OcState.Error
+                message = "关闭失败：${it.message ?: "未知错误"}"
+                currentHz = LiveOcController.currentRefreshHz(context)
+            }
         }
     }
 
@@ -371,7 +360,7 @@ fun LiveOcPage(innerPadding: PaddingValues) {
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     Text(
-                        text = "启用时会加载内核模块并触发一次系统界面重启（约 30 秒），期间屏幕会闪烁或黑屏；请避免在通话或重要操作中启用。",
+                        text = "启用会加载内核模块并触发一次系统界面重启（约 30 秒）；关闭会恢复原刷新率并重启手机。请避免在通话或重要操作中操作。",
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.error,
                         modifier = Modifier.padding(bottom = 10.dp),
@@ -446,7 +435,7 @@ fun LiveOcPage(innerPadding: PaddingValues) {
         WindowDialog(
             show = true,
             title = "启用临时屏幕超频",
-            summary = "将从适配仓库下载并校验 ${entry.moduleName}.ko，通过 root 临时加载并调整刷新率设置，随后触发一次系统界面重启（约 30 秒，屏幕会闪烁或黑屏）。不写入分区、不安装 KSU 模块，重启手机后自动失效。内核模块属于系统级操作，存在显示异常风险，请确认继续。",
+            summary = "将从适配仓库下载并校验 ${entry.moduleName}.ko，通过 root 临时加载并调整刷新率设置，随后触发一次系统界面重启（约 30 秒）。不写入分区、不安装 KSU 模块，重启手机后自动失效；关闭时会恢复原刷新率并重启手机。内核模块属于系统级操作，存在显示异常风险，请确认继续。",
             onDismissRequest = { showConfirm = false },
         ) {
             Row(horizontalArrangement = Arrangement.SpaceBetween) {

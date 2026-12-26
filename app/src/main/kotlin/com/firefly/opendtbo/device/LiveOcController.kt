@@ -16,6 +16,7 @@ object LiveOcController {
 
     private const val KO_DIR = "/data/local/tmp"
     private const val TAG = "[drmko]"
+    private const val BASELINE_PREFS = "live_oc_baseline"
     private val SAFE_TOKEN = Regex("^[A-Za-z0-9_./=:-]+$")
     private val SAFE_SETTING = Regex("^[A-Za-z0-9_.-]+$")
     private val SAFE_LOG_MARKER = Regex("^[A-Za-z0-9_./=:-]+( [A-Za-z0-9_./=:-]+)*$")
@@ -172,6 +173,35 @@ object LiveOcController {
         val code = DeviceInfoCollector.suExitCode(commands.joinToString("; "))
         return if (code == 0) Result.success(Unit)
         else Result.failure(IllegalStateException("恢复刷新率设置失败（exit $code）"))
+    }
+
+    /** 保存启用前的刷新率设置原值，供关闭时真重启前恢复。 */
+    fun saveBaseline(context: Context, settings: List<LiveOcCatalog.Setting>, values: List<String>) {
+        val prefs = context.getSharedPreferences(BASELINE_PREFS, Context.MODE_PRIVATE)
+        prefs.edit().apply {
+            for (i in settings.indices) {
+                putString("${settings[i].namespace}/${settings[i].key}", values.getOrNull(i).orEmpty())
+            }
+            apply()
+        }
+    }
+
+    /** 读取保存的启用前原值；没有记录时返回空列表（表示按 delete 处理）。 */
+    fun loadBaseline(context: Context, settings: List<LiveOcCatalog.Setting>): List<String>? {
+        val prefs = context.getSharedPreferences(BASELINE_PREFS, Context.MODE_PRIVATE)
+        if (!prefs.contains("${settings.firstOrNull()?.namespace}/${settings.firstOrNull()?.key}")) return null
+        return settings.map { prefs.getString("${it.namespace}/${it.key}", "").orEmpty() }
+    }
+
+    fun clearBaseline(context: Context) {
+        context.getSharedPreferences(BASELINE_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
+    /** 执行设备重启。 */
+    fun rebootDevice(): Result<Unit> {
+        val code = DeviceInfoCollector.suExitCode("reboot")
+        return if (code == 0) Result.success(Unit)
+        else Result.failure(IllegalStateException("重启失败（exit $code）"))
     }
 
     /** 重启 HWC，使其重新读取 DRM 模式列表。 */

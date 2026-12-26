@@ -45,7 +45,7 @@ Output: `app/build/outputs/apk/debug/app-debug.apk`.
 2. Under **Screen → Refresh rate** edit the DFPS steps, max refresh rate or panel clock rate; or under **Battery & charging** adjust shutdown voltage and temperature protection, and view live status and the active protocol.
 3. Return to the home screen and tap the green status card (**Manage DTBO partition**) to pack the modified image.
 4. When ready, flash it — the write happens only after the countdown finishes. The current partition is backed up to app-private storage first and can be rolled back later.
-5. If your device and kernel have an entry in [OpenDtbo-KO](https://github.com/Firef1yfly/OpenDtbo-KO), use **Temp display OC** to enable or disable temporary overclocking. Enabling or disabling triggers a brief userspace restart (~30 s); the effect is lost on reboot.
+5. If your device and kernel have an entry in [OpenDtbo-KO](https://github.com/Firef1yfly/OpenDtbo-KO), use **Temp display OC** to enable or disable temporary overclocking. Enabling triggers a brief userspace restart (~30 s); disabling restores the original refresh rate and reboots the device; the effect is lost on reboot.
 
 > AVB note: only unsigned (or unlocked, signature-free) images can have their digest recomputed. Signed images cannot be forged; the pack result will say so explicitly.
 
