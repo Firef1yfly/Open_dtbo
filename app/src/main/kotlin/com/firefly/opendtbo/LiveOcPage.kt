@@ -58,6 +58,7 @@ fun LiveOcPage(
     var message by remember { mutableStateOf("正在检查适配…") }
     var busy by remember { mutableStateOf(false) }
     var currentHz by remember { mutableStateOf<Float?>(null) }
+    var displayModeCacheMissing by remember { mutableStateOf(false) }
     var showConfirm by remember { mutableStateOf(false) }
     var slowCheck by remember { mutableStateOf(false) }
 
@@ -102,13 +103,16 @@ fun LiveOcPage(
                 LiveOcController.applySettings(entry.settings)
             }
             state = OcState.Active
+            val targetFps = entry.targetFps?.toFloat()
+            displayModeCacheMissing = targetFps != null &&
+                !LiveOcController.hasTargetDisplayMode(targetFps.toInt())
             // 用户态重启会清空内核 dmesg ring buffer，verifyLog 可能已不可见；
             // 以实时刷新率是否达到目标值作为首要判定（与 com.hm.fps 口径一致）。
-            val targetFps = entry.targetFps?.toFloat()
             val effective = targetFps != null && currentHz != null && currentHz!! >= targetFps - 5f
             val rewritten = entry.verifyLog != null && LiveOcController.hasVerifyLog(entry.verifyLog)
             message = when {
                 effective -> "模块已加载，临时超频生效中（重启手机后失效）"
+                displayModeCacheMissing -> "模块已加载，系统显示模式缓存已回退，可点击「刷新率未生效？点击恢复」"
                 rewritten -> "模块已加载并完成模式改写，当前刷新率尚未生效，可尝试重新应用设置"
                 else -> "模块已加载，等待显示层重新枚举"
             }
@@ -209,13 +213,10 @@ fun LiveOcPage(
                         LiveOcController.applySettings(entry.settings).getOrThrow()
                     }
                     // 改写完成后重启 HWC，使其重新枚举含 135vid 的 DRM 模式列表。
+                    // 用户态重启可能杀死 App 进程，等待与补写设置放在独立 root shell 内。
                     if (!entry.restartHwc.isNullOrBlank()) {
                         message = "正在重启显示服务，系统界面将短暂重启…"
-                        LiveOcController.restartHwc(entry.restartHwc).getOrThrow()
-                        delay(8000)
-                        if (entry.settings.isNotEmpty()) {
-                            LiveOcController.applySettings(entry.settings, repeats = 3).getOrThrow()
-                        }
+                        LiveOcController.restartHwcAndReapply(entry).getOrThrow()
                     }
                     delay(1500)
                     require(LiveOcController.isVerificationPassed(entry, baselineErrors)) {
@@ -421,9 +422,20 @@ fun LiveOcPage(
                         color = MiuixTheme.colorScheme.error,
                         modifier = Modifier.padding(bottom = 10.dp),
                     )
+                    // deprecated 对照条目仅作查看/回退参考，App 运行时加载会触发
+                    // failed to find mode 风暴与闪屏/黑屏，禁止直接启用。
+                    val deprecated = entry.status.equals("deprecated", ignoreCase = true)
+                    if (deprecated && !active) {
+                        Text(
+                            text = "此版本已弃用，仅作对照/回退参考；在 App 运行时启用会导致显示异常，不可启用。",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.error,
+                            modifier = Modifier.padding(bottom = 10.dp),
+                        )
+                    }
                     Button(
                         onClick = { if (active) disable(entry) else showConfirm = true },
-                        enabled = !busy && !readOnly,
+                        enabled = !busy && !readOnly && (active || !deprecated),
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColorsPrimary(),
                     ) {
@@ -431,8 +443,26 @@ fun LiveOcPage(
                             text = when {
                                 busy -> "处理中…"
                                 active -> "关闭临时超频"
+                                deprecated -> "此版本不可启用"
                                 else -> "启用临时超频"
                             }
+                        )
+                    }
+                    // 开屏自愈未覆盖或用户想立即恢复时提供手动触发，
+                    // 仅在模块已驻留且 DisplayModeRecord 丢失目标档时重启 HWC。
+                    if (active && entry.targetFps != null && displayModeCacheMissing) {
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(
+                            text = "刷新率未生效？点击恢复",
+                            onClick = {
+                                scope.launch(Dispatchers.IO) {
+                                    LiveOcController.ensureRefreshAfterScreenOn(entry)
+                                    currentHz = LiveOcController.currentRefreshHz(context)
+                                    message = "已尝试恢复显示模式，请查看当前刷新率"
+                                }
+                            },
+                            enabled = !busy && !readOnly,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     Spacer(Modifier.height(8.dp))

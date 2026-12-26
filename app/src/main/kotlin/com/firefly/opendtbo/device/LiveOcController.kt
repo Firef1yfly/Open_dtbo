@@ -240,6 +240,16 @@ object LiveOcController {
         else Result.failure(IllegalStateException("触发显示模式切换失败（exit $code）"))
     }
 
+    /**
+     * 重启 HWC 并在独立 root shell 中等待显示栈重枚举、补写设置。
+     * 用户态重启可能杀死 App 进程，因此等待与补写不能放在 App 协程内。
+     */
+    fun restartHwcAndReapply(entry: LiveOcCatalog.Entry): Result<Unit> {
+        val code = DeviceInfoCollector.suExitCode(buildRestartHwcAndReapplyScript(entry))
+        return if (code == 0) Result.success(Unit)
+        else Result.failure(IllegalStateException("重启显示服务并补写设置失败（exit $code）"))
+    }
+
     /** 重启 HWC，使其重新读取 DRM 模式列表。 */
     fun restartHwc(service: String?): Result<Unit> {
         if (service.isNullOrBlank()) return Result.success(Unit)
@@ -251,22 +261,111 @@ object LiveOcController {
         else Result.failure(IllegalStateException("重启显示合成服务失败（exit $code）"))
     }
 
+    /**
+     * 检查 DisplayManagerService 的 DisplayModeRecord 列表是否包含目标刷新率。
+     * 熄屏唤醒后 MIUI/SF 的该缓存可能回退到 120/90/60，与已改写的 DRM 列表脱节。
+     */
+    fun hasTargetDisplayMode(targetFps: Int): Boolean =
+        hasTargetDisplayModeInDump(
+            DeviceInfoCollector.su("dumpsys", "display", "|", "grep", "'DisplayModeRecord'"),
+            targetFps,
+        )
+
+    /** 从 dumpsys display 的 DisplayModeRecord 行判断是否存在目标档，便于离线单测。 */
+    internal fun hasTargetDisplayModeInDump(dump: String, targetFps: Int): Boolean =
+        Regex("""fps=([0-9.]+)""").findAll(dump).any { match ->
+            match.groupValues[1].toFloatOrNull()?.let { it >= targetFps - 5f } == true
+        }
+
+    /** 开屏自愈冷却时间，避免用户态重启期间反复触发 HWC 重启。 */
+    private const val SELF_HEAL_COOLDOWN_MS = 30_000L
+    private var lastSelfHealAt = 0L
+
+    /** 冷却期内返回 true，调用方应跳过本次自愈。 */
+    internal fun isInSelfHealCooldown(now: Long = System.currentTimeMillis()): Boolean =
+        isInSelfHealCooldownInWindow(lastSelfHealAt, now)
+
+    /** 纯函数形式，便于离线单测冷却窗口边界。 */
+    internal fun isInSelfHealCooldownInWindow(lastAt: Long, now: Long): Boolean =
+        lastAt > 0L && now - lastAt < SELF_HEAL_COOLDOWN_MS
+
+    /** 构建重启 HWC 后等待并补写设置的独立 root shell 脚本，不依赖 App 进程存活。 */
+    internal fun buildRestartHwcAndReapplyScript(
+        entry: LiveOcCatalog.Entry,
+        repeats: Int = 3,
+        waitSeconds: Int = 8,
+    ): String {
+        require(repeats in 1..20) { "重复次数超出范围" }
+        require(waitSeconds in 1..30) { "等待秒数超出范围" }
+        val settingsScript = buildString {
+            if (entry.settings.isNotEmpty()) {
+                val commands = entry.settings.joinToString("; ") {
+                    require(it.namespace in setOf("system", "secure", "global")) { "设置命名空间不合法" }
+                    require(SAFE_SETTING.matches(it.key) && SAFE_SETTING.matches(it.value)) { "设置不合法" }
+                    "settings put ${it.namespace} ${it.key} ${it.value}"
+                }
+                for (i in 0 until repeats) append(commands).append("; sleep 1; ")
+            }
+        }
+        // 与真机验证通过的恢复时序一致：杀 HWC 后等待 8 秒让显示栈重新枚举，
+        // 再连续补写 MIUI 设置（覆盖启动期设置重置）。
+        return if (entry.restartHwc.isNullOrBlank()) {
+            "sleep $waitSeconds; $settingsScript"
+        } else {
+            require(SAFE_SETTING.matches(entry.restartHwc)) { "服务名不合法" }
+            "for p in \$(pidof ${entry.restartHwc}); do kill \$p; done; " +
+                "sleep $waitSeconds; $settingsScript"
+        }
+    }
+
+    /** 构建开屏自愈的独立 root shell 脚本，便于离线单测验证转义与命令顺序。 */
+    internal fun buildSelfHealScript(entry: LiveOcCatalog.Entry): String =
+        buildRestartHwcAndReapplyScript(entry)
+
+    /**
+     * 开屏自愈：仅在超频激活且 DisplayModeRecord 缓存丢失目标档时才重启 HWC，
+     * 避免每次开屏都触发约 30 秒用户态重启。错误计数按本次自愈前后的增量判定，
+     * 不受开机以来历史错误影响。
+     */
+    fun ensureRefreshAfterScreenOn(entry: LiveOcCatalog.Entry): Result<Boolean> = runCatching {
+        val targetFps = entry.targetFps ?: return@runCatching false
+        if (!isLoaded(entry.moduleName)) return@runCatching false
+        if (hasTargetDisplayMode(targetFps)) return@runCatching false
+        if (isInSelfHealCooldown()) return@runCatching false
+        lastSelfHealAt = System.currentTimeMillis()
+        val errorsBefore = failedModeErrorCount()
+        // 重启 HWC 会触发 Android 用户态重启，本 App 进程可能被杀，
+        // 因此把「等待重启完成 + 补写设置」全部放到独立的 root shell 中，
+        // 不依赖 App 协程存活；随后由下一次 ACTION_SCREEN_ON 复核最终状态。
+        val code = DeviceInfoCollector.suExitCode(buildSelfHealScript(entry))
+        if (code != 0) return@runCatching false
+        // 若进程未被杀，直接给出验收结果；被杀时下一次开屏会复核。
+        // 用户态重启可能清空 dmesg，因此不以 verifyLog 为硬门槛：
+        // DRM 含目标 vid + DisplayModeRecord 恢复目标档 + 无新增 find_mode 错误即为成功。
+        val drmOk = drmModeNames().any { it.contains("${targetFps}vid") }
+        val errOk = failedModeErrorCount() - errorsBefore <= 2
+        drmOk && errOk && hasTargetDisplayMode(targetFps)
+    }
+
     /** 删除中转 KO，避免长期留在 /data/local/tmp。 */
     fun cleanStage(remote: String) {
         if (SAFE_TOKEN.matches(remote)) DeviceInfoCollector.suExitCode("rm", "-f", remote)
     }
 
-    /** 判断启用验收是否通过：改写标记、DRM 模式与目标一致、无 find_mode 错误风暴。 */
+    /**
+     * 判断启用验收是否通过：DRM 模式含目标档、DisplayModeRecord 已包含目标档、
+     * 且无 find_mode 错误风暴。用户态重启会清空 dmesg ring buffer，故不以 verifyLog 为硬门槛；
+     * 改写阶段由 waitForVerifyLog 单独确认。
+     */
     internal fun isVerificationPassed(
         entry: LiveOcCatalog.Entry,
         baselineErrors: Int,
     ): Boolean {
         val targetFps = entry.targetFps ?: return false
-        val marker = entry.verifyLog
-        val logOk = marker.isNullOrBlank() || hasVerifyLog(marker)
         val drmOk = drmModeNames().any { it.contains("${targetFps}vid") }
+        val modeOk = hasTargetDisplayMode(targetFps)
         val errOk = failedModeErrorCount() - baselineErrors <= 2
-        return logOk && drmOk && errOk
+        return drmOk && modeOk && errOk
     }
 
     /** 构建一条完整的启用命令脚本，供诊断/日志展示（不执行）。 */

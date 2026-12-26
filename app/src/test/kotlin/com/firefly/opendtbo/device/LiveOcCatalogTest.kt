@@ -227,4 +227,45 @@ class LiveOcCatalogTest {
         assertFalse(LiveOcController.isResidualValue("null", "135"))
         assertFalse(LiveOcController.isResidualValue("", "135"))
     }
+
+    @Test
+    fun screenOnSelfHealDetectsStaleDisplayModeCache() {
+        val stale = """
+            DisplayModeRecord{mMode={id=1, fps=120.00001, vsync=120.00001}}
+            DisplayModeRecord{mMode={id=2, fps=90.0, vsync=90.0}}
+            DisplayModeRecord{mMode={id=3, fps=60.000004, vsync=60.000004}}
+        """.trimIndent()
+        val healed = """
+            DisplayModeRecord{mMode={id=1, fps=135.0, vsync=135.0}}
+            DisplayModeRecord{mMode={id=2, fps=120.00001, vsync=120.00001}}
+        """.trimIndent()
+        assertFalse(LiveOcController.hasTargetDisplayModeInDump(stale, 135))
+        assertTrue(LiveOcController.hasTargetDisplayModeInDump(healed, 135))
+        assertTrue(LiveOcController.hasTargetDisplayModeInDump(stale, 120))
+        assertFalse(LiveOcController.isInSelfHealCooldown(100_000L))
+        assertTrue(LiveOcController.isInSelfHealCooldownInWindow(1_000L, 16_000L))
+        assertFalse(LiveOcController.isInSelfHealCooldownInWindow(1_000L, 36_000L))
+    }
+
+    @Test
+    fun selfHealScriptEscapesShellVariablesAndAppliesSettings() {
+        val entry = LiveOcCatalog.Entry(
+            id = "onyx-135hz-oc136b",
+            name = "test",
+            device = "onyx",
+            kernelRelease = "6.6.118",
+            moduleName = "oc136b",
+            koPath = "ko/onyx/oc136b.ko",
+            sha256 = "810b90147d05fa8d28a55429e7517090b244c1341edcefbfa61a495dc0ac9f8e",
+            settings = listOf(
+                LiveOcCatalog.Setting("secure", "miui_refresh_rate", "135"),
+            ),
+            restartHwc = "vendor.qti.hardware.display.composer-service",
+        )
+        val script = LiveOcController.buildSelfHealScript(entry)
+        assertTrue(script.startsWith("for p in \$(pidof vendor.qti.hardware.display.composer-service); do kill \$p; done"))
+        assertTrue(script.contains("sleep 8;"))
+        assertEquals(3, script.split("settings put secure miui_refresh_rate 135").size - 1)
+        assertTrue(script.contains(" kill \$p;")) // 脚本中必须保留字面变量，交给 root shell 展开
+    }
 }
