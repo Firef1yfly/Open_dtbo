@@ -11,15 +11,15 @@ A tool to inspect, tune and repack the DTBO partition on rooted Android devices,
 - **Device info**: system build, hardware details and root status. The home status card shows the current access mode — `Working [Full]`, `Working [Temp OC]` or `Working [Read-only]` — and opens DTBO partition management on tap.
 - **Screen**: active panel, resolution and refresh rate.
 - **Refresh rate**: read the active panel's DFPS steps, max refresh rate and panel clock rate; multi-timing panels allow picking the target timing node. Tap an entry to edit it in a dialog, add or remove DFPS steps. Edits stay in memory until packed and flashed from the home status card.
-- **Temporary display overclocking**: downloads a SHA-256-verified module from the public [OpenDtbo-KO](https://github.com/Firef1yfly/OpenDtbo-KO) repository, matched strictly by device codename and `uname -r`; shows **Unsupported** when no entry exists. Uses the existing `su` channel to `insmod`/`rmmod` and apply vendor refresh-rate settings; enabling or disabling triggers a brief userspace restart (~30 s). No KSU module installation, no partition writes, and the effect is lost on reboot.
+- **Temporary display overclocking**: downloads a SHA-256-verified module from the public [OpenDtbo-KO](https://github.com/Firef1yfly/OpenDtbo-KO) repository, matched strictly by device codename and `uname -r`; shows **Unsupported** when no entry exists. Tap the green status card to open a second-level page and pick among KO builds for the same device by timestamp and filename. Uses the existing `su` channel to `insmod`/`rmmod` and apply vendor refresh-rate settings; enabling or disabling triggers a brief userspace restart (~30 s). No KSU module installation, no partition writes, and the effect is lost on reboot.
 - **Battery & charging**:
   - Active charging protocol: port type (SDP/CDP/DCP/PD/HVDCP), negotiated type (PD/PD_PPS), fast-charge tier and adapter ID/SVID.
   - Live status: voltage, capacity, temperature, health and charging current refreshed every 2 seconds; charging current shown as absolute value in mA/A.
   - Shutdown voltage and temperature protection live in the DTBO device tree and take effect only after packing and flashing; power/current items are unverified and disabled (greyed out).
 - **DTBO partition**: with your consent, load the dtbo partition into app memory via root; back up, pack the modified image, then flash it (3-second countdown before writing, current partition backed up to app-private storage first); backups can be rolled back.
 - **DTBO unpack**: AVB verification, version, table header and overlay entry summary.
-- **Update check**: silent check on startup with a dialog when a newer version is found; "ignore" lasts only for the current process.
-- **Settings**: appearance (system / light / dark), frosted top and bottom bars, predictive back, about page.
+- **Update check**: silent check on startup with a dialog when a newer version is found; "ignore" lasts only for the current process. Settings offer an update channel (Stable / Dev, default Stable) so only releases from the chosen channel trigger prompts.
+- **Settings**: appearance (system / light / dark), frosted top and bottom bars, predictive back, update channel, about page.
 
 ## Requirements
 

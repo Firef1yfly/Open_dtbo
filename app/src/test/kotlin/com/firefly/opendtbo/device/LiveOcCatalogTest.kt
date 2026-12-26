@@ -1,5 +1,7 @@
 package com.firefly.opendtbo.device
 
+import com.firefly.opendtbo.AppSettings
+import com.firefly.opendtbo.UpdateChecker
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -78,6 +80,89 @@ class LiveOcCatalogTest {
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
             LiveOcCatalog.sha256Hex(ByteArray(0)),
         )
+    }
+
+    @Test
+    fun listsSameDeviceEntriesSortedByTimeAndExposesCardMetadata() {
+        val catalog = LiveOcCatalog.parseCatalog(
+            """
+            {
+              "schemaVersion": 1,
+              "updatedAt": "2026-12-26",
+              "entries": [
+                {
+                  "id": "onyx-135hz-oc136b-old",
+                  "name": "旧版",
+                  "device": "onyx",
+                  "kernelRelease": "$kernel",
+                  "moduleName": "oc136b",
+                  "koPath": "ko/onyx/oc136b_old.ko",
+                  "sha256": "1702244363ee1ea852e2482fb51e0ec9debe2006b648538d3041caaf273a995b",
+                  "size": 33152,
+                  "verifiedOn": "2026-12-20"
+                },
+                {
+                  "id": "onyx-135hz-oc136b-new",
+                  "name": "新版",
+                  "device": "onyx",
+                  "kernelRelease": "6.6.118-other",
+                  "moduleName": "oc136b",
+                  "koPath": "ko/onyx/oc136b.ko",
+                  "sha256": "810b90147d05fa8d28a55429e7517090b244c1341edcefbfa61a495dc0ac9f8e",
+                  "size": 33536,
+                  "moduleVersion": "3.1",
+                  "status": "verified",
+                  "builtAt": { "date": "2026-12-26", "commit": "d71d9d3" }
+                },
+                {
+                  "id": "ishtar-120hz",
+                  "name": "其他机型",
+                  "device": "ishtar",
+                  "kernelRelease": "$kernel",
+                  "moduleName": "oc136b",
+                  "koPath": "ko/ishtar/oc136b.ko",
+                  "sha256": "810b90147d05fa8d28a55429e7517090b244c1341edcefbfa61a495dc0ac9f8e",
+                  "size": 33536
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertNotNull(catalog)
+        val candidates = LiveOcCatalog.forDevice(catalog, "onyx")
+        assertEquals(2, candidates.size)
+        assertEquals("onyx-135hz-oc136b-new", candidates.first().id)
+        assertEquals("2026-12-26", candidates.first().displayTime)
+        assertEquals("oc136b.ko", candidates.first().koFileName)
+        assertTrue(candidates.first().cardSummary.contains("oc136b.ko"))
+        assertTrue(candidates.first().cardSummary.contains("2026-12-26"))
+        assertTrue(candidates.first().versionLabel.contains("3.1"))
+
+        val exact = LiveOcCatalog.match(catalog, "onyx", kernel)
+        assertEquals("onyx-135hz-oc136b-old", exact.entry?.id)
+        assertEquals(2, exact.candidates.size)
+
+        val mismatch = LiveOcCatalog.match(catalog, "onyx", "6.6.99")
+        assertFalse(mismatch.supported)
+        assertEquals(2, mismatch.candidates.size)
+        assertTrue(LiveOcCatalog.forDevice(catalog, "ishtar").size == 1)
+    }
+
+    @Test
+    fun updateChannelParsingAndVersionComparison() {
+        assertEquals("2.19" to AppSettings.UpdateChannel.DEV, UpdateChecker.parseTag("v2.19-dev"))
+        assertEquals("2.19" to AppSettings.UpdateChannel.STABLE, UpdateChecker.parseTag("v2.19"))
+        assertNull(UpdateChecker.parseTag("vFOO"))
+        assertEquals(AppSettings.UpdateChannel.STABLE, AppSettings.UpdateChannel.fromStored(null))
+        assertEquals(AppSettings.UpdateChannel.DEV, AppSettings.UpdateChannel.fromStored("DEV"))
+
+        assertTrue(UpdateChecker.isNewer("2.19-dev", "2.19", AppSettings.UpdateChannel.DEV))
+        assertFalse(UpdateChecker.isNewer("2.19-dev", "2.19", AppSettings.UpdateChannel.STABLE))
+        assertTrue(UpdateChecker.isNewer("2.20-dev", "2.19-dev", AppSettings.UpdateChannel.DEV))
+        assertFalse(UpdateChecker.isNewer("2.20", "2.19-dev", AppSettings.UpdateChannel.DEV))
+        assertTrue(UpdateChecker.matchesChannel("2.19-dev", AppSettings.UpdateChannel.DEV))
+        assertFalse(UpdateChecker.matchesChannel("2.19", AppSettings.UpdateChannel.DEV))
+        assertFalse(UpdateChecker.matchesChannel("2.19-dev", AppSettings.UpdateChannel.STABLE))
     }
 
     @Test

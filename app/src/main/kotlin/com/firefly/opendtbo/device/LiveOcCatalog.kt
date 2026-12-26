@@ -48,6 +48,13 @@ object LiveOcCatalog {
         val value: String,
     )
 
+    /** 条目在适配仓库中的提交时间（ISO-8601），用于卡片展示与同机型排序。 */
+    @Serializable
+    data class BuiltAt(
+        val date: String? = null,
+        val commit: String? = null,
+    )
+
     @Serializable
     data class Entry(
         val id: String,
@@ -67,33 +74,96 @@ object LiveOcCatalog {
         val restartHwc: String? = null,
         val verifyLog: String? = null,
         val notes: String? = null,
-    )
+        val status: String? = null,
+        val verifiedOn: String? = null,
+        val moduleVersion: String? = null,
+        val builtAt: BuiltAt? = null,
+    ) {
+        /** 卡片展示时间：优先构建/提交时间，其次验证日期，再次清单更新时间。 */
+        val displayTime: String get() = builtAt?.date?.takeIf { it.isNotBlank() }
+            ?: verifiedOn?.takeIf { it.isNotBlank() }
+            ?: "未知"
 
-    /** 匹配结果：未匹配到适配条目时 [entry] 为 null。 */
+        /** KO 文件名（从 koPath 取 basename）。 */
+        val koFileName: String get() = koPath.trim('/').substringAfterLast('/')
+
+        /** 供同机型按时间倒序排序的时间戳，缺失视为最早。 */
+        val sortTimestamp: Long get() = parseTimestamp(displayTime) ?: Long.MIN_VALUE
+
+        /** 卡片副标题展示的附加信息（版本 / 状态 / SHA-256 前缀）。 */
+        val versionLabel: String get() = buildString {
+            moduleVersion?.takeIf { it.isNotBlank() }?.let { append("v").append(it) }
+            status?.takeIf { it.isNotBlank() }?.let {
+                if (isNotEmpty()) append(" · ")
+                append(STATUS_LABELS[it] ?: it)
+            }
+            if (isNotEmpty()) append(" · ")
+            append(sha256.take(8))
+        }
+
+        /** 卡片展示摘要：时间 · 文件名 · 附加信息。 */
+        val cardSummary: String get() =
+            listOfNotNull(displayTime.takeIf { it != "未知" }, koFileName, versionLabel)
+                .joinToString(" · ")
+
+        companion object {
+            private val STATUS_LABELS = mapOf(
+                "verified" to "已验证",
+                "experimental" to "实验性",
+                "deprecated" to "已弃用",
+            )
+        }
+    }
+
+    /** 匹配结果：未匹配到适配条目时 [entry] 为 null；[candidates] 为同机型全部条目。 */
     data class Match(
         val entry: Entry?,
         val reason: String,
+        val candidates: List<Entry> = emptyList(),
     ) {
         val supported: Boolean get() = entry != null
     }
 
-    /** 按设备代号与内核 release 精确匹配；任一不符都返回不支持。 */
+    /** 同机型所有条目，按时间从新到旧排序。 */
+    fun forDevice(catalog: Catalog, device: String): List<Entry> =
+        catalog.entries
+            .filter { it.device.equals(device, ignoreCase = true) }
+            .sortedWith(compareByDescending<Entry> { it.sortTimestamp }.thenByDescending { it.id })
+
+    /** 按设备代号与内核 release 精确匹配；任一不符都返回不支持，但仍可提供同机型候选供选择。 */
     fun match(catalog: Catalog, device: String, kernelRelease: String): Match {
         if (device.isBlank() || kernelRelease.isBlank()) {
             return Match(null, "未能读取设备代号或内核版本")
         }
-        val exact = catalog.entries.firstOrNull {
-            it.device.equals(device, ignoreCase = true) &&
-                it.kernelRelease.trim() == kernelRelease.trim()
+        val candidates = forDevice(catalog, device)
+        val exact = candidates.firstOrNull {
+            it.kernelRelease.trim() == kernelRelease.trim()
         }
-        if (exact != null) return Match(exact, "已匹配适配：${exact.name}")
-        val deviceEntries = catalog.entries.filter { it.device.equals(device, ignoreCase = true) }
-        val reason = if (deviceEntries.isEmpty()) {
+        if (exact != null) return Match(exact, "已匹配适配：${exact.name}", candidates)
+        val reason = if (candidates.isEmpty()) {
             "当前设备 $device 暂无适配的临时超频模块"
         } else {
-            "内核版本不匹配：需要 ${deviceEntries.joinToString(" / ") { it.kernelRelease }}，当前 $kernelRelease"
+            "内核版本不匹配：需要 ${candidates.joinToString(" / ") { it.kernelRelease }}，当前 $kernelRelease"
         }
-        return Match(null, reason)
+        return Match(null, reason, candidates)
+    }
+
+    /** 解析 YYYY-MM-DD 或 ISO-8601 日期为毫秒时间戳。 */
+    internal fun parseTimestamp(value: String): Long? = try {
+        val trimmed = value.trim()
+        when {
+            trimmed.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) ->
+                java.time.LocalDate.parse(trimmed).atStartOfDay(
+                    java.time.ZoneId.systemDefault(),
+                ).toInstant().toEpochMilli()
+            trimmed.endsWith("Z") || trimmed.contains(Regex("[+-]\\d{2}:\\d{2}$")) ->
+                java.time.Instant.parse(trimmed).toEpochMilli()
+            else -> java.time.LocalDateTime.parse(trimmed).atZone(
+                java.time.ZoneId.systemDefault(),
+            ).toInstant().toEpochMilli()
+        }
+    } catch (_: Exception) {
+        null
     }
 
     /** 解析清单文本；格式错误返回 null。 */

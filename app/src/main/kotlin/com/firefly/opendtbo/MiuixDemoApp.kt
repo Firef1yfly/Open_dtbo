@@ -112,6 +112,7 @@ private sealed interface Route : NavKey {
     @Serializable data object DtboUnpack : Route
     @Serializable data object DtboPack : Route
     @Serializable data object DtboPackMenu : Route
+    @Serializable data object LiveOcKoSelector : Route
     @Serializable data class DtboBackupDetail(val record: com.firefly.opendtbo.device.BackupRecord) : Route
 }
 
@@ -135,6 +136,11 @@ fun MiuixDemoApp() {
     var predictiveBackEnabled by remember {
         mutableStateOf(AppSettings.loadPredictiveBack(context))
     }
+    var updateChannel by remember {
+        mutableStateOf(AppSettings.UpdateChannel.load(context))
+    }
+    var liveOcMatch by remember { mutableStateOf<com.firefly.opendtbo.device.LiveOcCatalog.Match?>(null) }
+    var selectedKoId by remember { mutableStateOf<String?>(null) }
 
     // Update check: fetch the latest GitHub release, prompt only when it is newer
     // than the running version and the user has not ignored it in this session.
@@ -144,6 +150,8 @@ fun MiuixDemoApp() {
     var ignoredVersion by remember { mutableStateOf<String?>(null) }
     // 首页绿色卡片下的小字：检查更新结果（启动静默检查，卡片点击已改为进入 DTBO 分区管理）。
     var updateStatus by remember { mutableStateOf("") }
+    var lastCheckChannel by remember { mutableStateOf(updateChannel) }
+    var manualCheckNonce by remember { mutableStateOf(0) }
 
     // 电池页首次点击警告：每次启动 App 第一次进电池页时弹一次。
     var showBatteryWarning by remember { mutableStateOf(false) }
@@ -156,17 +164,29 @@ fun MiuixDemoApp() {
     // 只读模式下「重新检测 Root」的结果提示（是否已恢复写权限）。
     var rootRecheckResult by remember { mutableStateOf<String?>(null) }
 
-    // 检查更新：启动时静默检查。发现新版本且未被忽略则弹窗。
-    suspend fun doCheckUpdate() {
-        UpdateChecker.check().fold(
+    // 检查更新：按当前渠道静默检查。发现新版本则弹窗（忽略仅本次进程生效）。
+    suspend fun doCheckUpdate(channel: AppSettings.UpdateChannel = updateChannel) {
+        lastCheckChannel = channel
+        updateStatus = "正在检查${channel.label}更新…"
+        UpdateChecker.check(channel).fold(
             onSuccess = { info ->
-                if (info != null && info.version != ignoredVersion) {
-                    updateInfo = info
-                    updateStatus = "发现新版本 ${info.version}"
-                    if (welcomeDone) showUpdateDialog = true
+                if (info != null) {
+                    if (info.version != ignoredVersion) {
+                        updateInfo = info
+                        updateStatus = "发现新版本 ${info.version}"
+                        if (welcomeDone) showUpdateDialog = true
+                    } else {
+                        updateStatus = "已忽略新版本 ${info.version}"
+                    }
+                } else {
+                    updateInfo = null
+                    updateStatus = "已是最新${channel.label}"
                 }
             },
-            onFailure = { },
+            onFailure = {
+                updateInfo = null
+                updateStatus = "检查更新失败"
+            },
         )
     }
 
@@ -206,9 +226,9 @@ fun MiuixDemoApp() {
 
     // 启动时静默检查一次（失败不打扰用户）。忽略改为仅本次进程生效，
     // 先清掉旧版本持久化保存的忽略记录，避免升级后仍被旧值压制提示。
-    LaunchedEffect(Unit) {
+    LaunchedEffect(updateChannel, manualCheckNonce) {
         UpdateChecker.clearLegacyIgnoredVersion(context)
-        doCheckUpdate()
+        doCheckUpdate(updateChannel)
     }
 
     // 只读模式下重新检测 Root：已授予则按实际能力恢复完整或临时超频模式。
@@ -295,6 +315,10 @@ fun MiuixDemoApp() {
                         onOpenDtbo = { navController.push(Route.Dtbo) },
                         onOpenUnpack = { navController.push(Route.DtboUnpack) },
                         onOpenPack = { navController.push(Route.DtboPack) },
+                        onOpenLiveOcKoSelector = { m ->
+                            liveOcMatch = m
+                            navController.push(Route.LiveOcKoSelector)
+                        },
                         onShowAbout = { navController.push(Route.About) },
                         isDark = isDark,
                         themeMode = themeMode,
@@ -312,7 +336,13 @@ fun MiuixDemoApp() {
                             predictiveBackEnabled = enabled
                             AppSettings.savePredictiveBack(context, enabled)
                         },
-                        updateInfo = updateInfo,
+                        updateChannel = updateChannel,
+                        onUpdateChannelChange = { channel ->
+                            updateChannel = channel
+                            AppSettings.saveUpdateChannel(context, channel)
+                            manualCheckNonce++
+                        },
+                        updateInfo = updateInfo?.takeIf { it.channel == lastCheckChannel },
                         ignoredVersion = ignoredVersion,
                         onUpdateClick = { info ->
                             updateInfo = info
@@ -346,6 +376,23 @@ fun MiuixDemoApp() {
                             innerPadding = padding,
                             onOpenUnpack = { navController.push(Route.DtboUnpack) },
                             onOpenPack = { navController.push(Route.DtboPack) },
+                        )
+                    }
+                }
+                entry<Route.LiveOcKoSelector> {
+                    SubScreen(
+                        title = "选择 KO 版本",
+                        onBack = { navController.pop() },
+                        blurBars = blurBars,
+                    ) { padding ->
+                        LiveOcKoSelectorPage(
+                            innerPadding = padding,
+                            match = liveOcMatch,
+                            selectedId = selectedKoId,
+                            onSelect = { entry ->
+                                selectedKoId = entry.id
+                                navController.pop()
+                            },
                         )
                     }
                 }
@@ -561,6 +608,7 @@ private fun MainScreen(
     onOpenDtbo: () -> Unit,
     onOpenUnpack: () -> Unit,
     onOpenPack: () -> Unit,
+    onOpenLiveOcKoSelector: (com.firefly.opendtbo.device.LiveOcCatalog.Match?) -> Unit,
     onShowAbout: () -> Unit,
     isDark: Boolean,
     themeMode: AppThemeMode,
@@ -569,6 +617,8 @@ private fun MainScreen(
     onBlurBarsChange: (Boolean) -> Unit,
     predictiveBackEnabled: Boolean,
     onPredictiveBackChange: (Boolean) -> Unit,
+    updateChannel: AppSettings.UpdateChannel,
+    onUpdateChannelChange: (AppSettings.UpdateChannel) -> Unit,
     updateInfo: UpdateChecker.UpdateInfo?,
     ignoredVersion: String?,
     onUpdateClick: (UpdateChecker.UpdateInfo) -> Unit,
@@ -699,7 +749,10 @@ private fun MainScreen(
                             onOpenRefreshRate = onOpenRefreshRate,
                         )
                         Page.Battery -> BatteryPage(innerPadding = innerPadding)
-                        Page.LiveOc -> LiveOcPage(innerPadding = innerPadding)
+                        Page.LiveOc -> LiveOcPage(
+                            innerPadding = innerPadding,
+                            onOpenKoSelector = onOpenLiveOcKoSelector,
+                        )
                         Page.Settings -> SettingsPage(
                             innerPadding = innerPadding,
                             themeMode = themeMode,
@@ -708,6 +761,8 @@ private fun MainScreen(
                             onBlurBarsChange = onBlurBarsChange,
                             predictiveBackEnabled = predictiveBackEnabled,
                             onPredictiveBackChange = onPredictiveBackChange,
+                            updateChannel = updateChannel,
+                            onUpdateChannelChange = onUpdateChannelChange,
                             onShowAbout = onShowAbout,
                         )
                     }

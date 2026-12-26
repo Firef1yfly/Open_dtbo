@@ -42,12 +42,18 @@ import com.firefly.opendtbo.device.LiveOcController
  * 不做开机自动加载，重启后失效。仓库里没有当前设备/内核的适配条目时显示「不支持」。
  */
 @Composable
-fun LiveOcPage(innerPadding: PaddingValues) {
+fun LiveOcPage(
+    innerPadding: PaddingValues,
+    onOpenKoSelector: (LiveOcCatalog.Match?) -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var state by remember { mutableStateOf(OcState.Loading) }
     var match by remember { mutableStateOf<LiveOcCatalog.Match?>(null) }
+    var catalogUpdatedAt by remember { mutableStateOf<String?>(null) }
+    var selectedEntry by remember { mutableStateOf<LiveOcCatalog.Entry?>(null) }
+    var selectedEntryId by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf("正在检查适配…") }
     var busy by remember { mutableStateOf(false) }
     var currentHz by remember { mutableStateOf<Float?>(null) }
@@ -128,6 +134,7 @@ fun LiveOcPage(innerPadding: PaddingValues) {
             val result = withContext(Dispatchers.IO) {
                 LiveOcCatalog.load(context.cacheDir).mapCatching { catalog ->
                     val info = AppState.ensureDeviceInfo(BuildConfig.VERSION_NAME)
+                    catalogUpdatedAt = catalog?.updatedAt
                     if (catalog == null) {
                         LiveOcCatalog.Match(null, "无法获取适配清单，请检查网络")
                     } else {
@@ -144,7 +151,9 @@ fun LiveOcPage(innerPadding: PaddingValues) {
             result.fold(
                 onSuccess = { m ->
                     match = m
-                    if (m.supported) {
+                    // 默认选中内核精确匹配的条目；无匹配时优先选同机型最新版本供查看/选择。
+                    selectedEntry = m.entry ?: m.candidates.firstOrNull()
+                    if (m.entry != null) {
                         refreshStatus(m.entry)
                     } else {
                         state = OcState.Unsupported
@@ -153,6 +162,8 @@ fun LiveOcPage(innerPadding: PaddingValues) {
                 },
                 onFailure = {
                     state = OcState.Unsupported
+                    catalogUpdatedAt = null
+                    selectedEntry = null
                     match = LiveOcCatalog.Match(null, it.message ?: "无法检查适配")
                     message = match?.reason ?: "无法检查适配"
                 },
@@ -171,6 +182,7 @@ fun LiveOcPage(innerPadding: PaddingValues) {
                     savedValues = LiveOcController.readSettingsValues(entry.settings)
                     LiveOcController.saveBaseline(context, entry.settings, savedValues)
                     cleanupResidual(entry, savedValues).getOrThrow()
+                    val baselineErrors = LiveOcController.failedModeErrorCount()
                     message = "正在下载并校验模块…"
                     val ko = LiveOcCatalog.downloadKo(context.cacheDir, entry).getOrThrow()
                     val remote = LiveOcController.stageKo(ko, entry.moduleName).getOrThrow()
@@ -181,17 +193,32 @@ fun LiveOcPage(innerPadding: PaddingValues) {
                         message = "正在应用刷新率设置…"
                         LiveOcController.applySettings(entry.settings).getOrThrow()
                     }
-                    // 重启 HWC 会连带触发用户态重启（约 30 秒），必须放在 insmod 与设置之后。
-                    // 用户态重启后 MIUI 可能重置设置，因此重启完成后再补一次。
+                    // 首次重启 HWC 触发真实 120Hz modeset，激活 KO 的 kprobe 完成就地改写
+                    // （同时 REC3 保留 120Hz fallback，避免 find_mode 失败风暴）。
                     if (!entry.restartHwc.isNullOrBlank()) {
                         message = "正在重启显示服务，系统界面将短暂重启…"
                         LiveOcController.restartHwc(entry.restartHwc).getOrThrow()
-                        delay(2500)
+                        delay(6000)
+                        if (entry.settings.isNotEmpty()) {
+                            LiveOcController.applySettings(entry.settings, repeats = 3).getOrThrow()
+                        }
+                        // 改写完成后再次重启 HWC，使其重新枚举含 135vid 的 DRM 模式列表。
+                        if (!entry.verifyLog.isNullOrBlank()) {
+                            message = "正在等待显示模式改写完成…"
+                            require(LiveOcController.waitForVerifyLog(entry.verifyLog)) {
+                                "内核未完成模式改写"
+                            }
+                        }
+                        LiveOcController.restartHwc(entry.restartHwc).getOrThrow()
+                        delay(8000)
                         if (entry.settings.isNotEmpty()) {
                             LiveOcController.applySettings(entry.settings, repeats = 3).getOrThrow()
                         }
                     }
                     delay(1500)
+                    require(LiveOcController.isVerificationPassed(entry, baselineErrors)) {
+                        "显示服务重启后验收未通过"
+                    }
                 }
             }
             busy = false
@@ -202,7 +229,7 @@ fun LiveOcPage(innerPadding: PaddingValues) {
                     currentHz = LiveOcController.currentRefreshHz(context)
                 },
                 onFailure = {
-                    // 中途失败时回滚已加载模块与已写入设置，避免留下半状态导致闪屏。
+                    // 中途失败或验收不通过时整链回滚，避免留下半状态导致闪屏/黑屏。
                     withContext(Dispatchers.IO) { cleanupResidual(entry, savedValues) }
                     state = OcState.Ready
                     message = "启用失败，已恢复原设置：${it.message ?: "未知错误"}"
@@ -241,8 +268,22 @@ fun LiveOcPage(innerPadding: PaddingValues) {
 
     LaunchedEffect(Unit) { loadCatalog() }
 
-    val entry = match?.entry
-    val active = state == OcState.Active
+    // 二级页选中版本后回传：仅当与当前内核精确匹配时允许启用，否则显示不支持。
+    LaunchedEffect(match, selectedEntryId) {
+        val m = match ?: return@LaunchedEffect
+        val chosen = m.candidates.firstOrNull { it.id == selectedEntryId } ?: m.entry
+        selectedEntry = chosen
+        showConfirm = false
+        if (chosen != null && m.entry?.id == chosen.id) {
+            refreshStatus(chosen)
+        } else if (chosen != null) {
+            state = OcState.Unsupported
+            message = "内核版本不匹配：需要 ${chosen.kernelRelease}，当前 ${AppState.deviceInfo?.kernelVersion ?: "未知"}"
+        }
+    }
+
+    val entry = selectedEntry
+    val active = state == OcState.Active && entry?.id == match?.entry?.id
     val kernelRelease = AppState.deviceInfo?.kernelVersion
     val readOnly = AppState.accessLevel == AccessLevel.READ_ONLY
     val (supportState, supportSummary) = LiveOcSupportState(state, match)
@@ -262,6 +303,7 @@ fun LiveOcPage(innerPadding: PaddingValues) {
                 state = supportState,
                 summary = supportSummary,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                onClick = { onOpenKoSelector(match) },
             )
         }
         if (state == OcState.Loading) {
@@ -333,6 +375,14 @@ fun LiveOcPage(innerPadding: PaddingValues) {
                     BasicComponent(title = "适配设备", summary = entry.device)
                     BasicComponent(title = "适配内核", summary = entry.kernelRelease)
                     BasicComponent(title = "模块", summary = entry.moduleName)
+                    BasicComponent(title = "KO 文件", summary = entry.koFileName)
+                    BasicComponent(title = "构建 / 提交时间", summary = entry.displayTime)
+                    entry.builtAt?.commit?.let {
+                        BasicComponent(title = "来源提交", summary = it)
+                    }
+                    if (catalogUpdatedAt != null) {
+                        BasicComponent(title = "适配清单更新", summary = catalogUpdatedAt)
+                    }
                     if (entry.targetFps != null) {
                         BasicComponent(title = "目标刷新率", summary = "${entry.targetFps} Hz")
                     }
@@ -379,6 +429,13 @@ fun LiveOcPage(innerPadding: PaddingValues) {
                             }
                         )
                     }
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(
+                        text = "选择 KO 版本",
+                        onClick = { onOpenKoSelector(match) },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Spacer(Modifier.height(8.dp))
                     TextButton(
                         text = "重新检查适配",
@@ -435,7 +492,7 @@ fun LiveOcPage(innerPadding: PaddingValues) {
         WindowDialog(
             show = true,
             title = "启用临时屏幕超频",
-            summary = "将从适配仓库下载并校验 ${entry.moduleName}.ko，通过 root 临时加载并调整刷新率设置，随后触发一次系统界面重启（约 30 秒）。不写入分区、不安装 KSU 模块，重启手机后自动失效；关闭时会恢复原刷新率并重启手机。内核模块属于系统级操作，存在显示异常风险，请确认继续。",
+            summary = "将从适配仓库下载并校验 ${entry.koFileName}，通过 root 临时加载并调整刷新率设置，随后触发一次系统界面重启（约 30 秒）。不写入分区、不安装 KSU 模块，重启手机后自动失效；关闭时会恢复原刷新率并重启手机。内核模块属于系统级操作，存在显示异常风险，请确认继续。",
             onDismissRequest = { showConfirm = false },
         ) {
             Row(horizontalArrangement = Arrangement.SpaceBetween) {
@@ -458,3 +515,4 @@ fun LiveOcPage(innerPadding: PaddingValues) {
         }
     }
 }
+

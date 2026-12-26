@@ -204,6 +204,28 @@ object LiveOcController {
         else Result.failure(IllegalStateException("重启失败（exit $code）"))
     }
 
+    /** 读取主面板 DRM 模式名列表（如 1280x2772x135vid）。 */
+    fun drmModeNames(): List<String> {
+        val out = DeviceInfoCollector.su("cat", "/sys/class/drm/card0-DSI-1/modes")
+        return out.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+    }
+
+    /** 统计内核日志中 dsi_display_find_mode 失败次数，用于检测改写后的矛盾态。 */
+    fun failedModeErrorCount(): Int {
+        val out = DeviceInfoCollector.su("dmesg", "|", "grep", "-c", "'failed to find mode'")
+        return out.lineSequence().map { it.trim() }.lastOrNull()?.toIntOrNull() ?: 0
+    }
+
+    /** 在限定时间内轮询内核改写成功标记，避免未改写就重启 HWC 制造矛盾态。 */
+    fun waitForVerifyLog(marker: String, timeoutMs: Long = 6000): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (hasVerifyLog(marker)) return true
+            Thread.sleep(200)
+        }
+        return hasVerifyLog(marker)
+    }
+
     /** 重启 HWC，使其重新读取 DRM 模式列表。 */
     fun restartHwc(service: String?): Result<Unit> {
         if (service.isNullOrBlank()) return Result.success(Unit)
@@ -218,6 +240,19 @@ object LiveOcController {
     /** 删除中转 KO，避免长期留在 /data/local/tmp。 */
     fun cleanStage(remote: String) {
         if (SAFE_TOKEN.matches(remote)) DeviceInfoCollector.suExitCode("rm", "-f", remote)
+    }
+
+    /** 判断启用验收是否通过：改写标记、DRM 模式与目标一致、无 find_mode 错误风暴。 */
+    internal fun isVerificationPassed(
+        entry: LiveOcCatalog.Entry,
+        baselineErrors: Int,
+    ): Boolean {
+        val targetFps = entry.targetFps ?: return false
+        val marker = entry.verifyLog
+        val logOk = marker.isNullOrBlank() || hasVerifyLog(marker)
+        val drmOk = drmModeNames().any { it.contains("${targetFps}vid") }
+        val errOk = failedModeErrorCount() - baselineErrors <= 2
+        return logOk && drmOk && errOk
     }
 
     /** 构建一条完整的启用命令脚本，供诊断/日志展示（不执行）。 */

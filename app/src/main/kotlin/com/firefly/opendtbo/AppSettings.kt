@@ -12,6 +12,31 @@ object AppSettings {
     private const val KEY_BAR_BLUR = "bar_blur_enabled"
     private const val KEY_WELCOME_VERSION = "welcome_done_version"
     private const val KEY_READONLY_ACK_VERSION = "readonly_ack_version"
+    private const val KEY_UPDATE_CHANNEL = "update_channel"
+
+    /** 版本更新渠道：稳定版仅接收稳定版更新，开发版接收开发版与稳定版更新。 */
+    enum class UpdateChannel(val label: String, val tagSuffix: String) {
+        STABLE("稳定版", ""),
+        DEV("开发版", "-dev"),
+        ;
+
+        companion object {
+            fun fromStored(value: String?): UpdateChannel =
+                entries.firstOrNull { it.name == value } ?: STABLE
+
+            fun load(context: Context): UpdateChannel = fromStored(
+                context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                    .getString(KEY_UPDATE_CHANNEL, null),
+            )
+        }
+    }
+
+    fun saveUpdateChannel(context: Context, channel: UpdateChannel) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_UPDATE_CHANNEL, channel.name)
+            .apply()
+    }
 
     /**
      * Whether the in-app predictive back gesture (progress-tracking return from

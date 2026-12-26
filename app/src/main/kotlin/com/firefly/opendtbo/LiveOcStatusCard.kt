@@ -1,6 +1,7 @@
 package com.firefly.opendtbo
 
 import androidx.compose.foundation.border
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,12 +53,14 @@ enum class LiveOcSupportState {
 /**
  * 临时屏幕超频的状态卡，视觉与首页 Root 状态卡一致：
  * 浅绿 = 受支持、中性 = 检测中、浅红 = 不支持，右下角原生图标水印溢出卡片边缘。
+ * [onClick] 非空时整卡可点击（Miuix 原生按压反馈），用于进入 KO 版本选择二级页。
  */
 @Composable
 fun LiveOcStatusCard(
     state: LiveOcSupportState,
     summary: String,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
@@ -99,11 +102,36 @@ fun LiveOcStatusCard(
         }
     }
 
+    val cardColors = CardDefaults.defaultColors(color = container, contentColor = titleColor)
+    if (onClick != null) {
+        Card(
+            modifier = modifier.fillMaxWidth(),
+            colors = cardColors,
+            insideMargin = CardDefaults.InsideMargin,
+            onClick = onClick,
+        ) {
+            LiveOcStatusCardContent(title, summary, titleColor, subtitleColor, accent, watermark)
+        }
+        return
+    }
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.defaultColors(color = container, contentColor = titleColor),
+        colors = cardColors,
         insideMargin = CardDefaults.InsideMargin,
     ) {
+        LiveOcStatusCardContent(title, summary, titleColor, subtitleColor, accent, watermark)
+    }
+}
+
+@Composable
+private fun LiveOcStatusCardContent(
+    title: String,
+    summary: String,
+    titleColor: Color,
+    subtitleColor: Color,
+    accent: Color,
+    watermark: VariableSymbol,
+) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -145,7 +173,6 @@ fun LiveOcStatusCard(
                 )
             }
         }
-    }
 }
 
 /** 将当前页面状态映射为三色状态卡显示所需的数据。 */

@@ -135,6 +135,8 @@ fun SettingsPage(
     onBlurBarsChange: (Boolean) -> Unit,
     predictiveBackEnabled: Boolean,
     onPredictiveBackChange: (Boolean) -> Unit,
+    updateChannel: AppSettings.UpdateChannel,
+    onUpdateChannelChange: (AppSettings.UpdateChannel) -> Unit,
     onShowAbout: () -> Unit,
 ) {
     LazyColumn(
@@ -162,6 +164,22 @@ fun SettingsPage(
                     title = "预测性返回手势",
                     checked = predictiveBackEnabled,
                     onCheckedChange = onPredictiveBackChange,
+                )
+            }
+        }
+        item {
+            SmallTitle(text = "更新")
+            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                OverlayDropdownPreference(
+                    renderInRootScaffold = false,
+                    title = "版本更新渠道",
+                    summary = "稳定版仅接收稳定版更新；开发版接收开发版更新，默认稳定版",
+                    items = AppSettings.UpdateChannel.entries.map { it.label },
+                    selectedIndex = updateChannel.ordinal,
+                    onSelectedIndexChange = { index ->
+                        AppSettings.UpdateChannel.entries.getOrNull(index)
+                            ?.let(onUpdateChannelChange)
+                    },
                 )
             }
         }

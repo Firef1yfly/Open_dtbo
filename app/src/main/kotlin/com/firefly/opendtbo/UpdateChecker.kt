@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Xml
+import com.firefly.opendtbo.AppSettings.UpdateChannel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
@@ -32,26 +33,49 @@ object UpdateChecker {
     private const val PREFS_NAME = "miuix_demo_prefs"
     private const val KEY_IGNORED_VERSION = "ignored_update_version"
 
+    /** 开发版 tag 后缀，与稳定版版本号前三位相同。 */
+    const val DEV_SUFFIX = "-dev"
+
     /** Result of a single check. */
     data class UpdateInfo(
         val version: String,
         val notes: String,
         val releaseUrl: String,
         val downloadUrl: String?,
+        val channel: UpdateChannel = UpdateChannel.STABLE,
     )
 
-    /** Fetch the latest release and compare it with the running version. */
-    suspend fun check(): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
-        runCatching {
-            val info = checkAtom() ?: checkApi()
-            ?: return@runCatching null
-            if (isNewer(info.version, BuildConfig.VERSION_NAME)) info else null
+    /** Fetch the latest release for [channel] and compare it with the running version. */
+    suspend fun check(channel: UpdateChannel = UpdateChannel.STABLE): Result<UpdateInfo?> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val info = checkAtom(channel) ?: checkApi(channel) ?: return@runCatching null
+                if (isNewer(info.version, BuildConfig.VERSION_NAME, channel)) info else null
+            }
         }
+
+    /** 版本是否属于开发版：带 -dev 后缀或版本名含 -dev。 */
+    fun isDevVersion(version: String): Boolean =
+        version.trim().endsWith(DEV_SUFFIX, ignoreCase = true)
+
+    /** 从 tag 解析版本名与渠道；非法 tag 返回 null。 */
+    fun parseTag(tag: String): Pair<String, UpdateChannel>? {
+        val raw = tag.trim().removePrefix("v")
+        if (raw.isEmpty() || !raw.first().isDigit()) return null
+        // 只保留数字点分段 + 可选 -dev 尾巴，避免异常 tag 干扰比较
+        val dev = isDevVersion(raw)
+        val numeric = raw.removeSuffix(DEV_SUFFIX)
+        if (!numeric.matches(Regex("\\d+(\\.\\d+)*"))) return null
+        return numeric to if (dev) UpdateChannel.DEV else UpdateChannel.STABLE
     }
+
+    /** 按渠道匹配发布条目：稳定版只看稳定版，开发版只看开发版。 */
+    fun matchesChannel(version: String, channel: UpdateChannel): Boolean =
+        isDevVersion(version) == (channel == UpdateChannel.DEV)
 
     // ---- Primary: releases.atom (no rate limit) --------------------------------
 
-    private fun checkAtom(): UpdateInfo? {
+    private fun checkAtom(channel: UpdateChannel): UpdateInfo? {
         val xml = fetch(ATOM_FEED) ?: return null
         val parser = Xml.newPullParser().apply { setInput(StringReader(xml)) }
         var version: String? = null
@@ -68,8 +92,9 @@ object UpdateChecker {
                     if (name == "entry") inEntry = true
                     if (inEntry && name == "id" && version == null) {
                         val text = parser.nextText().trim()
-                        text.substringAfterLast('/').removePrefix("v").takeIf { it.isNotEmpty() }
-                            ?.let { version = it }
+                        text.substringAfterLast('/').let { parseTag(it) }?.let { (v, ch) ->
+                            if (ch == channel) version = v + ch.tagSuffix
+                        }
                     }
                     if (inEntry && name == "link" && link == null) {
                         val href = parser.getAttributeValue(null, "href")
@@ -80,9 +105,14 @@ object UpdateChecker {
                         notes = StringBuilder(parser.nextText().trim())
                     }
                 }
-                // The feed is newest-first; stop after the first <entry> so an
-                // older release never overwrites the latest version we parsed.
-                XmlPullParser.END_TAG -> if (name == "entry") break@entryLoop
+                // The feed is newest-first; stop after the first entry matching the channel.
+                XmlPullParser.END_TAG -> if (name == "entry") {
+                    if (version != null) break@entryLoop
+                    version = null
+                    title = null
+                    notes = null
+                    link = null
+                }
             }
             event = parser.next()
         }
@@ -92,15 +122,18 @@ object UpdateChecker {
             notes = plainText(notes?.toString()?.takeIf { it.isNotEmpty() } ?: title ?: "暂无更新说明"),
             releaseUrl = link ?: RELEASE_PAGE,
             downloadUrl = null, // "更新" opens the release page; user picks the APK there.
+            channel = channel,
         )
     }
 
     // ---- Fallback: REST API (rate-limited) ------------------------------------
 
-    private fun checkApi(): UpdateInfo? {
+    private fun checkApi(channel: UpdateChannel): UpdateInfo? {
         val raw = fetch(RELEASES_API, acceptJson = true) ?: return null
         // Minimal manual extraction to avoid a kotlinx.serialization model here.
         val tag = regex(raw, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"") ?: return null
+        val parsed = parseTag(tag) ?: return null
+        if (parsed.second != channel) return null
         val body = regex(raw, "\"body\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
             ?.replace("\\r\\n", "\n")
             ?.replace("\\n", "\n")
@@ -108,10 +141,11 @@ object UpdateChecker {
         val htmlUrl = regex(raw, "\"html_url\"\\s*:\\s*\"([^\"]+)\"")
         val apkUrl = regex(raw, "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.apk)\"")
         return UpdateInfo(
-            version = tag.removePrefix("v"),
+            version = parsed.first + parsed.second.tagSuffix,
             notes = body?.takeIf { it.isNotBlank() } ?: "暂无更新说明",
             releaseUrl = htmlUrl ?: RELEASE_PAGE,
             downloadUrl = apkUrl,
+            channel = channel,
         )
     }
 
@@ -146,20 +180,31 @@ object UpdateChecker {
         }
     }
 
-    /** Compare dotted numeric versions (e.g. 2.01 vs 2.00). */
-    fun isNewer(candidate: String, current: String): Boolean {
+    /**
+     * Compare dotted numeric versions (e.g. 2.01 vs 2.00).
+     * 开发版与稳定版前三位相同、仅以 -dev 后缀区分，故同数字版本时开发版更新；
+     * 跨数字版本时按数值比较，不因渠道不同误判。
+     */
+    fun isNewer(
+        candidate: String,
+        current: String,
+        channel: UpdateChannel = UpdateChannel.STABLE,
+    ): Boolean {
+        if (!matchesChannel(candidate, channel)) return false
         val a = parse(candidate)
         val b = parse(current)
+        if (a.isEmpty() || b.isEmpty()) return false
         for (i in 0 until maxOf(a.size, b.size)) {
             val av = a.getOrElse(i) { 0 }
             val bv = b.getOrElse(i) { 0 }
             if (av != bv) return av > bv
         }
-        return false
+        return isDevVersion(candidate) && !isDevVersion(current)
     }
 
     private fun parse(version: String): List<Int> =
-        version.trim().removePrefix("v").split('.').mapNotNull { it.toIntOrNull() }
+        version.trim().removePrefix("v").removeSuffix(DEV_SUFFIX)
+            .split('.').mapNotNull { it.toIntOrNull() }
 
     /**
      * 清除旧版本持久化保存的「忽略版本号」。忽略现已改为仅本次进程生效，
