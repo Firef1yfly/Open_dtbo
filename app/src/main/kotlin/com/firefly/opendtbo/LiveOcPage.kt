@@ -105,12 +105,12 @@ fun LiveOcPage(
             // 用户态重启会清空内核 dmesg ring buffer，verifyLog 可能已不可见；
             // 以实时刷新率是否达到目标值作为首要判定（与 com.hm.fps 口径一致）。
             val targetFps = entry.targetFps?.toFloat()
-            val effective = (targetFps != null && currentHz != null && currentHz!! >= targetFps - 5f) ||
-                (entry.verifyLog != null && LiveOcController.hasVerifyLog(entry.verifyLog))
-            message = if (effective) {
-                "模块已加载，临时超频生效中（重启手机后失效）"
-            } else {
-                "模块已加载，等待显示层重新枚举"
+            val effective = targetFps != null && currentHz != null && currentHz!! >= targetFps - 5f
+            val rewritten = entry.verifyLog != null && LiveOcController.hasVerifyLog(entry.verifyLog)
+            message = when {
+                effective -> "模块已加载，临时超频生效中（重启手机后失效）"
+                rewritten -> "模块已加载并完成模式改写，当前刷新率尚未生效，可尝试重新应用设置"
+                else -> "模块已加载，等待显示层重新枚举"
             }
             return
         }
@@ -270,17 +270,21 @@ fun LiveOcPage(
 
     LaunchedEffect(Unit) { loadCatalog() }
 
-    // 二级页选中版本后回传：仅当与当前内核精确匹配时允许启用，否则显示不支持。
+    // 二级页选中版本后回传：按内核 release 精确匹配判定是否支持，而非按条目 ID。
+    // 同一内核可存在多个 KO 版本（如 v3.1 推荐 / v3.0 对照），不应因选中非默认条目而误报「不支持」。
     LaunchedEffect(match, selectedEntryId) {
         val m = match ?: return@LaunchedEffect
         val chosen = m.candidates.firstOrNull { it.id == selectedEntryId } ?: m.entry
         selectedEntry = chosen
         showConfirm = false
-        if (chosen != null && m.entry?.id == chosen.id) {
+        val currentKernel = AppState.deviceInfo?.kernelVersion?.trim()
+        if (chosen != null && currentKernel != null &&
+            chosen.kernelRelease.trim() == currentKernel
+        ) {
             refreshStatus(chosen)
         } else if (chosen != null) {
             state = OcState.Unsupported
-            message = "内核版本不匹配：需要 ${chosen.kernelRelease}，当前 ${AppState.deviceInfo?.kernelVersion ?: "未知"}"
+            message = "内核版本不匹配：需要 ${chosen.kernelRelease}，当前 $currentKernel"
         }
     }
 
@@ -288,7 +292,7 @@ fun LiveOcPage(
     val active = state == OcState.Active && entry?.id == match?.entry?.id
     val kernelRelease = AppState.deviceInfo?.kernelVersion
     val readOnly = AppState.accessLevel == AccessLevel.READ_ONLY
-    val (supportState, supportSummary) = LiveOcSupportState(state, match)
+    val (supportState, supportSummary) = LiveOcSupportState(state, match, entry)
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),

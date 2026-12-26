@@ -124,11 +124,20 @@ object LiveOcCatalog {
         val supported: Boolean get() = entry != null
     }
 
-    /** 同机型所有条目，按时间从新到旧排序。 */
+    /** 同机型所有条目，按状态（verified 优先于 deprecated）、时间、版本号从新到旧排序。 */
     fun forDevice(catalog: Catalog, device: String): List<Entry> =
         catalog.entries
             .filter { it.device.equals(device, ignoreCase = true) }
-            .sortedWith(compareByDescending<Entry> { it.sortTimestamp }.thenByDescending { it.id })
+            .sortedWith(
+                compareByDescending<Entry> { it.status != "deprecated" }
+                    .thenByDescending { it.sortTimestamp }
+                    .thenByDescending { it.moduleVersion?.parseVersion() ?: 0 }
+                    .thenByDescending { it.id },
+            )
+
+    /** 解析形如 3.1 的模块版本号为可比较整数，无法解析返回 0。 */
+    private fun String.parseVersion(): Int =
+        split('.').fold(0) { acc, part -> acc * 100 + (part.toIntOrNull() ?: 0) }
 
     /** 按设备代号与内核 release 精确匹配；任一不符都返回不支持，但仍可提供同机型候选供选择。 */
     fun match(catalog: Catalog, device: String, kernelRelease: String): Match {

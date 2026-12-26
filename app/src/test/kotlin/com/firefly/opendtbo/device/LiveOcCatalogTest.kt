@@ -149,6 +149,52 @@ class LiveOcCatalogTest {
     }
 
     @Test
+    fun sameKernelMultipleVersionsPreferNonDeprecated() {
+        val kernel = "6.6.118-android15-8-g0908354dac1b-ab16143355-4k"
+        val catalog = LiveOcCatalog.parseCatalog(
+            """
+            {
+              "schemaVersion": 1,
+              "entries": [
+                {
+                  "id": "onyx-135hz-oc136b-v3.0",
+                  "name": "v3.0 对照",
+                  "device": "onyx",
+                  "kernelRelease": "$kernel",
+                  "moduleName": "oc136b",
+                  "koPath": "ko/onyx/oc136b-v3.0.ko",
+                  "sha256": "1702244363ee1ea852e2482fb51e0ec9debe2006b648538d3041caaf273a995b",
+                  "size": 33152,
+                  "moduleVersion": "3.0",
+                  "status": "deprecated",
+                  "builtAt": { "date": "2026-12-26", "commit": "d71d9d3" }
+                },
+                {
+                  "id": "onyx-135hz-oc136b",
+                  "name": "v3.1 推荐",
+                  "device": "onyx",
+                  "kernelRelease": "$kernel",
+                  "moduleName": "oc136b",
+                  "koPath": "ko/onyx/oc136b.ko",
+                  "sha256": "810b90147d05fa8d28a55429e7517090b244c1341edcefbfa61a495dc0ac9f8e",
+                  "size": 33536,
+                  "moduleVersion": "3.1",
+                  "status": "verified",
+                  "builtAt": { "date": "2026-12-26", "commit": "846daba" }
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertNotNull(catalog)
+        val match = LiveOcCatalog.match(catalog, "onyx", kernel)
+        assertTrue(match.supported)
+        assertEquals("onyx-135hz-oc136b", match.entry?.id)
+        assertEquals(2, match.candidates.size)
+        assertEquals("onyx-135hz-oc136b", match.candidates.first().id)
+    }
+
+    @Test
     fun updateChannelParsingAndVersionComparison() {
         assertEquals("2.19" to AppSettings.UpdateChannel.DEV, UpdateChecker.parseTag("v2.19-dev"))
         assertEquals("2.19" to AppSettings.UpdateChannel.DEV, UpdateChecker.parseTag("v2.19-dev1"))
