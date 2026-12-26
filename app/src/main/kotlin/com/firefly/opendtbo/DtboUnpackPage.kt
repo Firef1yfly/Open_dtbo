@@ -25,7 +25,7 @@ fun DtboUnpackPage(innerPadding: PaddingValues) {
         modifier = Modifier.fillMaxWidth(),
         contentPadding = innerPadding,
     ) {
-        if (dump == null || table == null) {
+        if (dump == null) {
             item(key = "unpack_empty") {
                 SmallTitle(text = "解包")
                 Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
@@ -119,15 +119,19 @@ fun DtboUnpackPage(innerPadding: PaddingValues) {
             Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 BasicComponent(title = "来源分区", summary = dump.node)
                 BasicComponent(title = "大小", summary = formatBytes(dump.sizeBytes))
-                BasicComponent(title = "表头 magic", summary = table.magicText)
-                BasicComponent(title = "dtbo 版本", summary = "${table.version}")
-                BasicComponent(title = "overlay 条目", summary = "${table.entryCount} 个")
-                BasicComponent(title = "解出节点", summary = "${table.nodeCount} 个")
-                table.overlays.forEach { overlay ->
-                    BasicComponent(
-                        title = "Overlay ${overlay.index}",
-                        summary = "ID ${overlay.idText} · rev ${overlay.rev} · ${formatBytes(overlay.size.toLong())}",
-                    )
+                if (table == null) {
+                    BasicComponent(title = "解析状态", summary = AppState.dtboLoadState ?: "无法解析 dtbo 表")
+                } else {
+                    BasicComponent(title = "表头 magic", summary = table.magicText)
+                    BasicComponent(title = "dtbo 版本", summary = "${table.version}")
+                    BasicComponent(title = "overlay 条目", summary = "${table.entryCount} 个")
+                    BasicComponent(title = "解出节点", summary = "${table.nodeCount} 个")
+                    table.overlays.forEach { overlay ->
+                        BasicComponent(
+                            title = "Overlay ${overlay.index}",
+                            summary = "ID ${overlay.idText} · rev ${overlay.rev} · ${formatBytes(overlay.size.toLong())}",
+                        )
+                    }
                 }
             }
         }

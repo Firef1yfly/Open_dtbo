@@ -258,7 +258,8 @@ fun BatteryPage(innerPadding: PaddingValues) {
                 } else {
                     BasicComponent(
                         title = "关机电压",
-                        summary = "未读取到：请先在「DTBO 分区」页读取分区镜像",
+                        summary = AppState.dtboLoadState
+                            ?: "未在当前 DTBO 镜像中识别到相关属性",
                     )
                 }
             }

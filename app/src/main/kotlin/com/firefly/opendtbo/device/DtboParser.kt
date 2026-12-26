@@ -85,6 +85,9 @@ object DtboParser {
             throw IllegalArgumentException("dtbo 表头 magic 不匹配：0x%08x".format(magic))
         }
         val totalSize = buf.int.toUInt().toLong()
+        if (totalSize <= 0) {
+            throw IllegalArgumentException("dtbo 表头 total_size 异常：$totalSize")
+        }
         val headerSize = buf.int
         val entrySize = buf.int
         val entryCount = buf.int

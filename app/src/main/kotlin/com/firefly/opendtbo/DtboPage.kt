@@ -53,7 +53,9 @@ fun DtboPage(
                     }
                     else -> {
                         Text(
-                            text = AppState.dtboLoadState ?: "本次启动未能读取 dtbo 分区",
+                            text = AppState.dtboLoadState
+                                ?: (if (dump != null) "dtbo 表解析失败（分区镜像可查看解包结果）"
+                                    else "本次启动未能读取 dtbo 分区"),
                             style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),

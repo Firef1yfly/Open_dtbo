@@ -134,8 +134,8 @@ object AvbParser {
             val release = String(bytes, vb + 128, 48, Charsets.UTF_8)
                 .substringBefore('\u0000').trim()
 
-            val auxStart = vbmetaOffset + VBMETA_HEADER_SIZE + authBlockSize
-            val aux = readInRange(bytes, auxStart, auxBlockSize, descriptorsOffset, descriptorsSize)
+            val auxStart = vbmetaOffset + VBMETA_HEADER_SIZE + authBlockSize + descriptorsOffset
+            val aux = readInRange(bytes, auxStart, auxBlockSize - descriptorsOffset, descriptorsSize)
 
             var hashAlgorithm = ""
             var partitionName = ""
@@ -261,38 +261,37 @@ object AvbParser {
         bytes: ByteArray,
         auxStart: Long,
         auxSize: Long,
-        descriptorsOffset: Long,
         descriptorsSize: Long,
     ): ByteArray {
         val available = (bytes.size - auxStart).coerceAtLeast(0)
         val take = when {
-            // 描述符区是辅助块内的偏移，优先按声明的块大小读，越界再退到偏移+长度。
+            descriptorsSize in 1..available -> descriptorsSize
             auxSize in 1..available -> auxSize
-            descriptorsOffset >= 0 && descriptorsSize > 0 &&
-                descriptorsOffset + descriptorsSize <= available -> descriptorsOffset + descriptorsSize
             else -> available
         }
         return bytes.copyOfRange(auxStart.toInt(), (auxStart + take.coerceAtMost(1 shl 20)).toInt())
     }
 
-    /** 在镜像中倒序查找 AVB footer（分区尾部常有零填充，footer 不在文件末尾）。 */
+    /**
+     * 在整个镜像中倒序查找 AVB footer（分区尾部常有零填充，footer 可能远在文件末尾之前）。
+     * 优先取最后一个指向合法 AVB0 vbmeta 头的 footer。
+     */
     private fun findFooter(bytes: ByteArray, size: Long): Long? {
-        val window = 8L shl 20 // 8 MiB
-        val start = (size - window).coerceAtLeast(0).toInt()
-        for (i in bytes.size - FOOTER_SIZE downTo start) {
+        for (i in bytes.size - FOOTER_SIZE downTo 0) {
             if (bytes[i] != 'A'.code.toByte()) continue
             if (bytes[i + 1] == 'V'.code.toByte() &&
                 bytes[i + 2] == 'B'.code.toByte() && bytes[i + 3] == 'f'.code.toByte()
             ) {
-                val candidate = i
-                if (candidate + FOOTER_SIZE <= size) {
-                    val vbmetaOff = ByteBuffer.wrap(bytes, i + 20, 8)
-                        .order(ByteOrder.BIG_ENDIAN).long
-                    val vbmetaSize = ByteBuffer.wrap(bytes, i + 28, 8)
-                        .order(ByteOrder.BIG_ENDIAN).long
-                    if (vbmetaOff > 0 && vbmetaOff + vbmetaSize <= size && vbmetaSize > 0) {
-                        return candidate.toLong()
-                    }
+                if (i + FOOTER_SIZE > size) continue
+                val vbmetaOff = ByteBuffer.wrap(bytes, i + 20, 8)
+                    .order(ByteOrder.BIG_ENDIAN).long
+                val vbmetaSize = ByteBuffer.wrap(bytes, i + 28, 8)
+                    .order(ByteOrder.BIG_ENDIAN).long
+                if (vbmetaOff > 0 && vbmetaOff + VBMETA_HEADER_SIZE <= size &&
+                    vbmetaSize > 0 && vbmetaOff + vbmetaSize <= size &&
+                    String(bytes, vbmetaOff.toInt(), 4, Charsets.US_ASCII) == "AVB0"
+                ) {
+                    return i.toLong()
                 }
             }
         }

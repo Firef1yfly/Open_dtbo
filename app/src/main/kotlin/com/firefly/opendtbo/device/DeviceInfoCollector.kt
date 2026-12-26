@@ -88,15 +88,24 @@ object DeviceInfoCollector {
 
     /**
      * Resolves the dtbo partition node of the current slot, e.g.
-     * `/dev/block/by-name/dtbo` or `/dev/block/by-name/dtbo_a`.
+     * `/dev/block/by-name/dtbo_a` or `/dev/block/by-name/dtbo`.
+     *
+     * 部分机型（如小米 13 Ultra 等 A/B 分区设备）不设置 `ro.boot.slot_suffix`，
+     * 此时按 `ro.boot.slot` / 当前槽探测，并回退到实际存在的 `dtbo_a` / `dtbo_b` 节点；
+     * 只有这些都不存在时才退到统一别名 `/dev/block/by-name/dtbo`。
      */
     fun dtboNode(): String {
-        val slot = su("getprop", "ro.boot.slot_suffix").ifBlank { "" }
-        return if (slot.isNotBlank() && suExit("test", "-e", "/dev/block/by-name/dtbo$slot") == 0) {
-            "/dev/block/by-name/dtbo$slot"
-        } else {
-            "/dev/block/by-name/dtbo"
+        val slotSuffix = su("getprop", "ro.boot.slot_suffix").trim()
+        val slotIndex = su("getprop", "ro.boot.slot").trim()
+        val candidates = buildList {
+            if (slotSuffix == "_a" || slotSuffix == "_b") add("/dev/block/by-name/dtbo$slotSuffix")
+            if (slotIndex == "a" || slotIndex == "b") add("/dev/block/by-name/dtbo_$slotIndex")
+            add("/dev/block/by-name/dtbo_a")
+            add("/dev/block/by-name/dtbo_b")
+            add("/dev/block/by-name/dtbo")
         }
+        return candidates.firstOrNull { suExit("test", "-e", it) == 0 }
+            ?: "/dev/block/by-name/dtbo"
     }
 
     /** 一次 dtbo 分区读取：来源节点与原始字节（常驻运行内存）。 */

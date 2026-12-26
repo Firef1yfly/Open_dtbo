@@ -130,7 +130,25 @@ object AppState {
             try {
                 val snapshot = DeviceInfoCollector.readDtboBytes()
                 val bytes = snapshot.bytes
-                val table = DtboParser.parseBytes(bytes)
+                val table = try {
+                    DtboParser.parseBytes(bytes)
+                } catch (e: IllegalArgumentException) {
+                    // 分区不是标准 dtbo 表（例如部分机型的打包格式不同）：保留原始快照供解包页展示原因，
+                    // 其余页面降级为空状态，不让启动流程崩溃。
+                    withContext(Dispatchers.Main) {
+                        dtboDump = DtboDumpInfo(snapshot.node, bytes, bytes.size.toLong())
+                        dtboTable = null
+                        avbInfo = AvbParser.parseBytes(bytes)
+                        panelTuning = null
+                        shutdownVoltage = null
+                        chargeInfo = null
+                        panelPatch = PanelPatch()
+                        packedImage = null
+                        dtboLoadState = "dtbo 分区格式不受支持：${e.message ?: "解析失败"}"
+                        dtboLoadDone = true
+                    }
+                    return@withContext Result.success(Unit)
+                }
                 val tuning = DtboEditor.readBytes(bytes, deviceInfo?.panelToken)
                 val avb = AvbParser.parseBytes(bytes)
                 val shutdown = DtboEditor.readShutdownVoltageBytes(bytes)

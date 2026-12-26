@@ -40,6 +40,8 @@ import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 import com.firefly.opendtbo.device.DtboEditor
+import com.firefly.opendtbo.device.PanelPatch
+import com.firefly.opendtbo.device.PanelTiming
 import com.firefly.opendtbo.device.PanelTuning
 
 /**
@@ -61,7 +63,8 @@ fun RefreshRatePage(innerPadding: PaddingValues) {
                 SmallTitle(text = "刷新率")
                 Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Text(
-                        text = "尚未读取到面板信息。请先在「DTBO 分区」页读取分区镜像。",
+                        text = AppState.dtboLoadState
+                            ?: "未在当前 DTBO 镜像中识别到可调面板参数；该机型可能不使用高通 DSI 面板属性。",
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -77,17 +80,35 @@ fun RefreshRatePage(innerPadding: PaddingValues) {
 @Composable
 private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) {
     val patch = AppState.panelPatch
+    val hasDfps = tuning.hasDfpsProp || patch.dfps != null
     val dfps = patch.dfps ?: tuning.dfps
-    val framerate = patch.framerate ?: tuning.framerate
-    val clockrate = patch.clockrate ?: tuning.clockrate
+    // 多 timing 面板（不同帧率各有子节点）：选中目标 timing 后展示该 timing 的原始值。
+    val timings = tuning.timingRates
+    val selectedTiming: PanelTiming? = if (timings.size > 1) {
+        timings.firstOrNull { it.node == patch.timingNode } ?: timings.firstOrNull()
+    } else null
+    val originalFramerate = selectedTiming?.framerate ?: tuning.framerate
+    val originalClockrate = selectedTiming?.clockrate ?: tuning.clockrate
+    val framerate = patch.framerate ?: originalFramerate
+    val clockrate = patch.clockrate ?: originalClockrate
 
     var editingDfpsIndex by remember { mutableStateOf<Int?>(null) }
     var addingDfps by remember { mutableStateOf(false) }
     var editingFramerate by remember { mutableStateOf(false) }
     var editingClockrate by remember { mutableStateOf(false) }
 
+    fun updatePatch(transform: (PanelPatch) -> PanelPatch) {
+        val next = transform(AppState.panelPatch)
+        AppState.panelPatch = if (
+            next.framerate == originalFramerate && next.clockrate == originalClockrate &&
+            next.dfps == tuning.dfps && next.timingNode == null
+        ) {
+            next.copy(framerate = null, clockrate = null, dfps = null, timingNode = null)
+        } else next
+    }
+
     fun setDfps(next: List<Int>) {
-        AppState.panelPatch = AppState.panelPatch.copy(dfps = next.takeIf { it != tuning.dfps })
+        updatePatch { it.copy(dfps = next.takeIf { it != tuning.dfps }) }
     }
 
     val rateRange = DtboEditor.RATE_MIN.toLong()..DtboEditor.RATE_MAX.toLong()
@@ -109,44 +130,83 @@ private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) 
             }
         }
 
-        item(key = "dfps_title") {
-            SmallTitle(text = "DFPS 档位")
-        }
-        item(key = "dfps_card") {
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                dfps.forEachIndexed { index, value ->
+        if (hasDfps) {
+            item(key = "dfps_title") {
+                SmallTitle(text = "DFPS 档位")
+            }
+            item(key = "dfps_card") {
+                Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    dfps.forEachIndexed { index, value ->
+                        ArrowPreference(
+                            title = "档位 ${index + 1}",
+                            summary = "${value}Hz",
+                            onClick = { editingDfpsIndex = index },
+                            endActions = {
+                                RemoveSlotAction(
+                                    enabled = dfps.size > 1,
+                                    onClick = {
+                                        setDfps(dfps.filterIndexed { i, _ -> i != index })
+                                    },
+                                )
+                            },
+                        )
+                    }
                     ArrowPreference(
-                        title = "档位 ${index + 1}",
-                        summary = "${value}Hz",
-                        onClick = { editingDfpsIndex = index },
-                        endActions = {
-                            RemoveSlotAction(
-                                enabled = dfps.size > 1,
-                                onClick = {
-                                    setDfps(dfps.filterIndexed { i, _ -> i != index })
-                                },
-                            )
+                        title = "添加档位",
+                        summary = if (dfps.size >= DtboEditor.MAX_DFPS_SLOTS) {
+                            "最多 ${DtboEditor.MAX_DFPS_SLOTS} 个档位"
+                        } else {
+                            "在末尾追加一个自定义刷新率档位"
                         },
+                        enabled = dfps.size < DtboEditor.MAX_DFPS_SLOTS,
+                        onClick = { addingDfps = true },
+                    )
+                    BasicComponent(
+                        title = "档位数量",
+                        summary = "${dfps.size} 个（原始 ${tuning.dfps.size} 个）",
+                    )
+                    BasicComponent(
+                        title = "原始档位",
+                        summary = tuning.dfps.joinToString(" / ") { "${it}Hz" },
                     )
                 }
-                ArrowPreference(
-                    title = "添加档位",
-                    summary = if (dfps.size >= DtboEditor.MAX_DFPS_SLOTS) {
-                        "最多 ${DtboEditor.MAX_DFPS_SLOTS} 个档位"
-                    } else {
-                        "在末尾追加一个自定义刷新率档位"
+            }
+        } else {
+            item(key = "dfps_absent") {
+                Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    BasicComponent(
+                        title = "DFPS 档位",
+                        summary = "当前面板未声明 qcom,dsi-supported-dfps-list",
+                    )
+                }
+            }
+        }
+
+        if (selectedTiming != null) {
+            item(key = "timing_title") {
+                SmallTitle(text = "时序子节点")
+            }
+            item(key = "timing_card") {
+                Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    timings.forEach { t ->
+                        ArrowPreference(
+                            title = t.label,
+                            summary = if (t.node == selectedTiming.node) "当前编辑项" else "点击切换编辑目标",
+                            onClick = {
+                        // 切换 timing 时清掉上一个 timing 的帧率/时钟改动，避免误写。
+                        updatePatch {
+                            it.copy(
+                                timingNode = if (t.node != selectedTiming.node &&
+                                    t.node != timings.firstOrNull()?.node
+                                ) t.node else null,
+                                framerate = null,
+                                clockrate = null,
+                            )
+                        }
                     },
-                    enabled = dfps.size < DtboEditor.MAX_DFPS_SLOTS,
-                    onClick = { addingDfps = true },
-                )
-                BasicComponent(
-                    title = "档位数量",
-                    summary = "${dfps.size} 个（原始 ${tuning.dfps.size} 个）",
-                )
-                BasicComponent(
-                    title = "原始档位",
-                    summary = tuning.dfps.joinToString(" / ") { "${it}Hz" },
-                )
+                        )
+                    }
+                }
             }
         }
 
@@ -160,7 +220,7 @@ private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) 
                     summary = "${framerate}Hz",
                     onClick = { editingFramerate = true },
                 )
-                BasicComponent(title = "原始帧率", summary = "${tuning.framerate}Hz")
+                BasicComponent(title = "原始帧率", summary = "${originalFramerate}Hz")
             }
         }
 
@@ -169,14 +229,18 @@ private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) 
         }
         item(key = "clock_card") {
             Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                ArrowPreference(
-                    title = "时钟频率",
-                    summary = DtboEditor.clockrateLabel(clockrate),
-                    onClick = { editingClockrate = true },
-                )
+                if (originalClockrate > 0 || clockrate > 0) {
+                    ArrowPreference(
+                        title = "时钟频率",
+                        summary = DtboEditor.clockrateLabel(clockrate),
+                        onClick = { editingClockrate = true },
+                    )
+                } else {
+                    BasicComponent(title = "时钟频率", summary = "当前面板未声明该属性")
+                }
                 BasicComponent(
                     title = "原始时钟",
-                    summary = DtboEditor.clockrateLabel(tuning.clockrate),
+                    summary = DtboEditor.clockrateLabel(originalClockrate),
                 )
                 if (patch.framerate != null || patch.clockrate != null) {
                     BasicComponent(
@@ -190,7 +254,8 @@ private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) 
         item(key = "hint") {
             Text(
                 text = "改动只保存在内存里。要写入分区，请到「DTBO 分区」页执行打包与刷入。" +
-                    "增删档位会改变设备树结构，与原厂面板参数不一致时可能黑屏。",
+                    "增删档位会改变设备树结构，与原厂面板参数不一致时可能黑屏。" +
+                    (if (!hasDfps) " 该面板不支持增删 DFPS 档位，只能改写帧率/时钟。" else ""),
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp),
@@ -246,9 +311,7 @@ private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) 
             onDismiss = { editingFramerate = false },
             onConfirm = { value ->
                 val next = value.toInt()
-                AppState.panelPatch = AppState.panelPatch.copy(
-                    framerate = next.takeIf { it != tuning.framerate },
-                )
+                updatePatch { it.copy(framerate = next.takeIf { it != originalFramerate }) }
                 editingFramerate = false
             },
         )
@@ -265,9 +328,7 @@ private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) 
             invalidHint = "请输入正整数，单位 Hz",
             onDismiss = { editingClockrate = false },
             onConfirm = { value ->
-                AppState.panelPatch = AppState.panelPatch.copy(
-                    clockrate = value.takeIf { it != tuning.clockrate },
-                )
+                updatePatch { it.copy(clockrate = value.takeIf { it != originalClockrate }) }
                 editingClockrate = false
             },
         )

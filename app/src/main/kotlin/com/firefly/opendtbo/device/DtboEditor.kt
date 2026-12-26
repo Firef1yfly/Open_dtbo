@@ -134,7 +134,7 @@ data class PanelTuning(
     /** 面板节点路径，例如 `/fragment@113/__overlay__/qcom,mdss_dsi_o10u_42_02_0a_dsc_vid`。 */
     val panelNode: String,
     val panelName: String,
-    /** 动态刷新率档位（`qcom,dsi-supported-dfps-list`）。 */
+    /** 动态刷新率档位（`qcom,dsi-supported-dfps-list`）；该面板未声明时为空。 */
     val dfps: List<Int>,
     /** 最高刷新率（`qcom,mdss-dsi-panel-framerate`）。 */
     val framerate: Int,
@@ -143,8 +143,21 @@ data class PanelTuning(
     /** 面板分辨率，仅用于展示。 */
     val width: Int,
     val height: Int,
+    /** 是否声明了 DFPS 属性（区分「无此属性」与「属性为空」）。 */
+    val hasDfpsProp: Boolean = false,
+    /** 同面板下各 timing 子节点的帧率（按节点名排序），多 timing 面板用于指定目标。 */
+    val timingRates: List<PanelTiming> = emptyList(),
 ) {
     val clockrateMhz: Int get() = if (clockrate > 0) (clockrate / 1_000_000).toInt() else 0
+}
+
+/** 面板下的一个 timing 子节点（不同刷新率/时序对应不同子节点）。 */
+data class PanelTiming(
+    val node: String,
+    val framerate: Int,
+    val clockrate: Long,
+) {
+    val label: String get() = "${node.substringAfterLast('/')} · ${framerate}Hz"
 }
 
 /** 修改后的候选值；null 表示保持原值。 */
@@ -152,6 +165,8 @@ data class PanelPatch(
     val dfps: List<Int>? = null,
     val framerate: Int? = null,
     val clockrate: Long? = null,
+    /** 多 timing 面板上要改写的 timing 节点路径；null 表示自动选最高帧率的 timing。 */
+    val timingNode: String? = null,
     /** 关机电压目标值（原始 u32，单位 mV，如 0x9c4=2500mV=2.5V）；null 表示不改。 */
     val shutdownVoltage: Long? = null,
     /**
@@ -163,7 +178,7 @@ data class PanelPatch(
     val chargeTables: Map<String, List<Long>> = emptyMap(),
 ) {
     val isEmpty: Boolean get() =
-        dfps == null && framerate == null && clockrate == null &&
+        dfps == null && framerate == null && clockrate == null && timingNode == null &&
             shutdownVoltage == null && chargeValues.isEmpty() && chargeTables.isEmpty()
 }
 
@@ -212,7 +227,6 @@ object DtboEditor {
     // 充电功率/电流/温控：这些都是定长 u32 属性，可就地改写。
     // 单位依据：官方 OSS dtsi 多机型交叉验证（max_power 在 quick_charge 是 mW、
     // 在 protocol_pd_class / 无线策略是 W；in_*/qc*_ibus_limit 是 mA；温度是 °C）。
-    // 该设备 support_wireless=0，故不纳入无线充节点（对用户无意义）。
     private data class ChargeSpec(
         val nodeSuffix: String,
         val name: String,
@@ -254,59 +268,100 @@ object DtboEditor {
 
     /** 从运行内存中的 dtbo 字节读取活跃面板参数。 */
     fun readBytes(bytes: ByteArray, activePanel: String?): PanelTuning? {
-        val overlay = firstOverlayRange(bytes) ?: return null
-        val props = collectProperties(bytes, overlay.first, overlay.second)
+        val table = readTable(bytes) ?: return null
+        // 多 overlay 机型（如小米 13 Ultra）的面板定义在后续 overlay 中，必须全表扫描。
+        val props = collectAllProperties(bytes, table)
         if (props.isEmpty()) return null
 
         val wanted = normalizePanelToken(activePanel)
-        // 面板节点是 timing 子节点的父节点：它自己带 dfps 或 panel-name。
-        fun isPanelNode(path: String): Boolean {
-            if (path.contains("/timing@")) return false
-            val list = props[path].orEmpty()
-            return list.any { it.name == PROP_DFPS } || list.any { it.name == PROP_PANEL_NAME }
-        }
-        // `__local_fixups__` / `__symbols__` 是 dtbo 的元数据树，
-        // 同名节点下只有 phandle 偏移，不是面板本身。
-        fun isMetadataPath(path: String): Boolean =
-            path.startsWith("/__local_fixups__") || path.startsWith("/__symbols__")
-
-        val panelNode = props.keys.firstOrNull { path ->
-            !isMetadataPath(path) &&
-                wanted.isNotEmpty() &&
-                path.trimEnd('/').substringAfterLast('/') == wanted
-        } ?: return null
-
+        val panelNode = locatePanel(props, wanted) ?: return null
         val own = props[panelNode].orEmpty()
-        val timings = props.filterKeys { it.startsWith("$panelNode/") }
-            .entries
-            .firstOrNull { entry -> entry.value.any { it.name == PROP_FRAMERATE } }
-            ?.value
-            .orEmpty()
 
-        fun valueOf(name: String): Long? = (
-            timings.firstOrNull { it.name == name } ?: own.firstOrNull { it.name == name }
-            )?.let { prop ->
-            if (prop.length == 4) readU32(bytes, prop.valueOffset).toLong() else null
-        }
+        // 遍历同一面板下的 timing 子节点；不同机型可能把 framerate/clockrate 放在
+        // timing@N 子节点、也可能放在面板节点自身。
+        val timings = props.keys
+            .filter { it.startsWith("$panelNode/") && it.substringAfter("$panelNode/").contains("timing@") }
+            .sorted()
+            .map { path ->
+                val list = props[path].orEmpty()
+                val rate = u32Prop(list, PROP_FRAMERATE, bytes)?.toInt() ?: 0
+                val clk = u32Prop(list, PROP_CLOCKRATE, bytes) ?: 0L
+                PanelTiming(path, rate, clk)
+            }
+            .filter { it.framerate > 0 || it.clockrate > 0 }
 
-        val dfpsOffsetProp = own.firstOrNull { it.name == PROP_DFPS }
-        val dfps = dfpsOffsetProp?.let { prop ->
-            (0 until prop.length / 4).map { readU32(bytes, prop.valueOffset + it * 4) }
+        // 默认编辑/展示目标是 timing@0（主时序档），与 packBytes 的默认 timing 选择一致。
+        val primaryTiming = timings.firstOrNull()
+        val dfpsProp = own.firstOrNull { it.name == PROP_DFPS }
+        val dfps = dfpsProp?.let { prop ->
+            (0 until prop.length / 4).map { readU32(bytes, prop.valueOffset + it * 4).toLong() and 0xFFFFFFFFL }
+                .filter { it in RATE_MIN.toLong()..RATE_MAX.toLong() }
+                .map { it.toInt() }
         }.orEmpty()
 
         val panelName = own.firstOrNull { it.name == PROP_PANEL_NAME }
             ?.let { readString(bytes, it.valueOffset, it.length) }
             ?: panelNode.substringAfterLast('/')
 
+        val primaryProps = primaryTiming?.node?.let { props[it] }.orEmpty()
+        fun displayProp(name: String, bytes: ByteArray): Long? =
+            u32Prop(primaryProps, name, bytes) ?: u32Prop(own, name, bytes)
+
         return PanelTuning(
             panelNode = panelNode,
             panelName = panelName,
             dfps = dfps,
-            framerate = valueOf(PROP_FRAMERATE)?.toInt() ?: 0,
-            clockrate = valueOf(PROP_CLOCKRATE) ?: 0L,
-            width = valueOf(PROP_WIDTH)?.toInt() ?: 0,
-            height = valueOf(PROP_HEIGHT)?.toInt() ?: 0,
+            framerate = primaryTiming?.framerate ?: u32Prop(own, PROP_FRAMERATE, bytes)?.toInt() ?: 0,
+            clockrate = primaryTiming?.clockrate ?: u32Prop(own, PROP_CLOCKRATE, bytes) ?: 0L,
+            width = displayProp(PROP_WIDTH, bytes)?.toInt() ?: 0,
+            height = displayProp(PROP_HEIGHT, bytes)?.toInt() ?: 0,
+            hasDfpsProp = dfpsProp != null,
+            timingRates = timings,
         )
+    }
+
+    /**
+     * 在全部属性中定位活跃面板节点：先精确匹配节点名，再按面板关键字模糊匹配。
+     * 只在存在明确的 cmdline 标识时才启用模糊匹配和 fallback，避免误选测试/示例面板。
+     */
+    private fun locatePanel(
+        props: Map<String, List<EditableProp>>,
+        wanted: String,
+    ): String? {
+        fun isPanelCandidate(path: String): Boolean {
+            if (isMetadataPath(path) || path.contains("/timing@")) return false
+            val name = path.trimEnd('/').substringAfterLast('/')
+            if (!name.startsWith("qcom,mdss_dsi_") && !name.contains("_dsi_")) return false
+            val own = props[path].orEmpty()
+            // 面板本体带 panel-name、dfps 或带 timing 子节点。
+            return own.any { it.name == PROP_PANEL_NAME || it.name == PROP_DFPS } ||
+                props.keys.any { it.startsWith("$path/") && it.contains("timing@") }
+        }
+
+        val candidates = props.keys.filter(::isPanelCandidate)
+        if (wanted.isEmpty()) return null
+        candidates.firstOrNull { it.trimEnd('/').substringAfterLast('/').equals(wanted, ignoreCase = true) }
+            ?.let { return it }
+        // cmdline 面板标识可能带后缀/前缀差异；按公共 token 相似度匹配。
+        // 移动端 SoC 面板节点名统一以 qcom,mdss_dsi_ 开头，属于严格标识；
+        // 精确匹配失败就返回 null，避免把不相关的面板误当成活跃面板。
+        if (wanted.lowercase().contains("mdss_dsi_")) return null
+        val tokens = wanted.lowercase().split('_').filter { it.length >= 3 }
+        if (tokens.isNotEmpty()) {
+            candidates.maxByOrNull { path ->
+                val lower = path.lowercase()
+                tokens.count { lower.contains(it) }
+            }?.let { best ->
+                if (tokens.count { best.lowercase().contains(it) } >= 2) return best
+            }
+        }
+        return null
+    }
+
+    private fun u32Prop(props: List<EditableProp>, name: String, bytes: ByteArray): Long? {
+        val prop = props.firstOrNull { it.name == name } ?: return null
+        if (prop.length != 4) return null
+        return readU32(bytes, prop.valueOffset).toLong() and 0xFFFFFFFFL
     }
 
     /**
@@ -321,11 +376,11 @@ object DtboEditor {
 
     /** 从运行内存中的 dtbo 字节读取关机电压属性。 */
     fun readShutdownVoltageBytes(bytes: ByteArray): ShutdownVoltageInfo {
-        val overlay = firstOverlayRange(bytes) ?: return ShutdownVoltageInfo(emptyList())
-        val props = collectProperties(bytes, overlay.first, overlay.second)
+        val table = readTable(bytes) ?: return ShutdownVoltageInfo(emptyList())
+        val props = collectAllProperties(bytes, table)
         val found = mutableListOf<ShutdownVoltageProp>()
         props.forEach { (path, list) ->
-            if (path.startsWith("/__local_fixups__") || path.startsWith("/__symbols__")) return@forEach
+            if (isMetadataPath(path)) return@forEach
             list.forEach { prop ->
                 if (prop.name in SHUTDOWN_VOLTAGE_PROPS && prop.length == 4) {
                     found.add(
@@ -343,11 +398,11 @@ object DtboEditor {
 
     /** 从运行内存中的 dtbo 字节读取充电功率/温控属性。 */
     fun readChargeInfoBytes(bytes: ByteArray): ChargeInfo {
-        val overlay = firstOverlayRange(bytes) ?: return ChargeInfo(emptyList())
-        val props = collectProperties(bytes, overlay.first, overlay.second)
+        val table = readTable(bytes) ?: return ChargeInfo(emptyList())
+        val props = collectAllProperties(bytes, table)
         val found = mutableListOf<ChargeProp>()
         props.forEach { (path, list) ->
-            if (path.startsWith("/__local_fixups__") || path.startsWith("/__symbols__")) return@forEach
+            if (isMetadataPath(path)) return@forEach
             val node = path.trimEnd('/')
             list.forEach { prop ->
                 val spec = CHARGE_SPECS.firstOrNull { s ->
@@ -383,10 +438,9 @@ object DtboEditor {
     /**
      * 把 [patch] 应用到 [source]，写出新的 dtbo 镜像到 [output]。
      *
-     * 数值类属性只改字节、不改长度；DFPS 档位数量变化时会在 struct 块里
-     * 插入或删除 4 字节，后续内容整体位移，位移由 dtbo 表与 vbmeta 之间的
-     * 零填充吸收，所以镜像总长不变。若镜像的 AVB 算法是 NONE（只用 hash
-     * 描述符），顺带重算摘要；有签名时保留原摘要（无法重签，说明里会写明）。
+     * 数值类属性只改字节、不改长度；DFPS 档位数量变化时会移动后续字节，
+     * 位移由 dtbo 表与 vbmeta 之间的零填充吸收，镜像总长不变。若镜像的 AVB
+     * 算法是 NONE（只用 hash 描述符），顺带重算摘要；有签名时保留原摘要。
      */
     fun pack(source: File, output: File, patch: PanelPatch, activePanel: String?): Result<PackResult> =
         try {
@@ -409,7 +463,7 @@ object DtboEditor {
         val bytes = sourceBytes.copyOf()
         val table = readTable(bytes)
             ?: return Result.failure(IllegalArgumentException("不是有效的 dtbo 镜像"))
-        val props = collectProperties(bytes, table.blobStart, table.blobEnd)
+        val props = collectAllProperties(bytes, table)
         fun isMetadataPath(path: String): Boolean =
             path.startsWith("/__local_fixups__") || path.startsWith("/__symbols__")
 
@@ -453,7 +507,7 @@ object DtboEditor {
             }
         }
 
-        // 数组类充电属性（wired_thermal 温控表 / div_*_curr 电流数组）：按 key 就地改写定长 u32 数组，长度必须一致。
+        // 数组类充电属性（wired_thermal 温控表 / div_*_curr 电流数组）：按 key 就地改写定长 u32 数组。
         var tableCount = 0
         if (patch.chargeTables.isNotEmpty()) {
             props.forEach { (path, list) ->
@@ -484,18 +538,26 @@ object DtboEditor {
         val needPanel = patch.dfps != null || patch.framerate != null || patch.clockrate != null
         val wanted = normalizePanelToken(activePanel)
         val panelNode = if (needPanel) {
-            props.keys.firstOrNull { path ->
-                !isMetadataPath(path) && path.trimEnd('/').substringAfterLast('/') == wanted
-            } ?: return Result.failure(IllegalArgumentException("镜像里找不到面板节点：$wanted"))
+            locatePanel(props, wanted)
+                ?: return Result.failure(IllegalArgumentException("镜像里找不到活跃面板节点：$wanted"))
         } else {
             ""
         }
 
         val own = props[panelNode].orEmpty()
-        val timingNode = props.entries.firstOrNull { (path, list) ->
-            path.startsWith("$panelNode/") && list.any { it.name == PROP_FRAMERATE }
+        // 选择要改写的 timing 子节点：显式指定优先，其次选帧率最高的 timing。
+        val timingNodes = props.keys
+            .filter { it.startsWith("$panelNode/") && it.contains("timing@") }
+            .sorted()
+        val timingNode = if (patch.timingNode != null) {
+            patch.timingNode.takeIf { it in timingNodes }
+                ?: return Result.failure(IllegalArgumentException("找不到指定的 timing 节点：${patch.timingNode}"))
+        } else {
+            // 多 timing 面板按节点名排序取 timing@0（默认最高帧率档），
+            // 避免把后续 DFPS 派生档当作默认档改写，导致读取时误判。
+            timingNodes.firstOrNull()
         }
-        val timingProps = timingNode?.value.orEmpty()
+        val timingProps = timingNode?.let { props[it] }.orEmpty()
 
         // 先写定长属性：它们在 struct 块里的位置不变，改档位数量时会被整体搬走。
         patch.framerate?.let { value ->
@@ -524,7 +586,7 @@ object DtboEditor {
                 )
             }
             val prop = own.firstOrNull { it.name == PROP_DFPS }
-                ?: return Result.failure(IllegalArgumentException("面板缺少 $PROP_DFPS"))
+                ?: return Result.failure(IllegalArgumentException("面板缺少 $PROP_DFPS，无法增删 DFPS 档位"))
             val failure = resizeDfps(bytes, table, prop, list)
             if (failure != null) return Result.failure(IllegalArgumentException(failure))
             resized = list.size != prop.length / 4
@@ -570,49 +632,72 @@ object DtboEditor {
 
     private class EditableProp(val name: String, val valueOffset: Int, val length: Int)
 
-    /** dtbo 表里第一个 overlay 的位置信息。 */
+    /** dtbo 表及其所有 overlay 的 FDT 范围。 */
     private class DtboTable(
-        /** FDT blob 起始绝对偏移。 */
-        val blobStart: Int,
-        /** FDT blob 结束绝对偏移（不含）。 */
-        val blobEnd: Int,
-        /** 该 overlay 条目在表里的偏移。 */
-        val entryAt: Int,
+        /** 每个 overlay 的 FDT blob 起始绝对偏移。 */
+        val blobStarts: List<Int>,
+        /** 每个 overlay 的 FDT blob 结束绝对偏移（不含）。 */
+        val blobEnds: List<Int>,
         /** 表里的 overlay 条目数。 */
         val entryCount: Int,
-    )
+        /** 表里的 overlay 条目数（用于跨 overlay 扩展时的安全判断）。 */
+        val entryStride: Int,
+        val entriesOffset: Int,
+        val pageSize: Int,
+    ) {
+        val firstStart: Int get() = blobStarts.first()
+        val firstEnd: Int get() = blobEnds.first()
+    }
 
     /**
-     * 解析 dt_table_header，取出第一个 overlay 的位置。
+     * 解析 dt_table_header 与全部 entry。
      * dt_table_header: 0 magic, 4 total_size, 8 header_size, 12 entry_size,
      * 16 entry_count, 20 entries_offset, 24 page_size, 28 version.
+     * dt_entry: 0 dt_size, 4 dt_offset, 8 id, 12 rev（后接 reserved，entry_size 可为 32/48）。
      */
     private fun readTable(bytes: ByteArray): DtboTable? {
         if (bytes.size < 32) return null
         if (readU32(bytes, 0) != DT_TABLE_MAGIC) return null
         val entryCount = readU32(bytes, 16)
         val entriesOffset = readU32(bytes, 20)
-        if (entryCount <= 0 || entriesOffset < 0 || entriesOffset + 16 > bytes.size) return null
-        val dtSize = readU32(bytes, entriesOffset)
-        val start = readU32(bytes, entriesOffset + 4).coerceIn(0, bytes.size)
-        val end = (start + dtSize).coerceIn(start, bytes.size)
-        if (end - start < 40) return null
-        if (readU32(bytes, start) != FDT_MAGIC) return null
-        return DtboTable(start, end, entriesOffset, entryCount)
+        val entrySize = readU32(bytes, 12)
+        val pageSize = readU32(bytes, 24)
+        if (entryCount <= 0 || entryCount > 4096 || entriesOffset < 0 || entriesOffset + 16 > bytes.size) return null
+        val stride = if (entrySize >= 32) entrySize else 32
+        val starts = mutableListOf<Int>()
+        val ends = mutableListOf<Int>()
+        for (i in 0 until entryCount) {
+            val entryAt = entriesOffset + i * stride
+            if (entryAt + 16 > bytes.size) return null
+            val dtSize = readU32(bytes, entryAt)
+            val start = readU32(bytes, entryAt + 4)
+            val end = (start.toLong() + dtSize.toUInt().toLong()).coerceIn(start.toLong(), bytes.size.toLong()).toInt()
+            if (end - start < 40 || start < 0 || start >= bytes.size) return null
+            if (readU32(bytes, start) != FDT_MAGIC) return null
+            starts.add(start)
+            ends.add(end)
+        }
+        return DtboTable(starts, ends, entryCount, stride, entriesOffset, pageSize)
     }
 
-    /** 返回 dtbo 表里第一个 overlay 的 FDT 范围（[start, end)）。 */
-    private fun firstOverlayRange(bytes: ByteArray): Pair<Int, Int>? {
-        val table = readTable(bytes) ?: return null
-        return table.blobStart to table.blobEnd
+    /** 汇总全部 overlay 的属性表；多 overlay 机型也能读到完整设备树。 */
+    private fun collectAllProperties(bytes: ByteArray, table: DtboTable): Map<String, List<EditableProp>> {
+        val result = LinkedHashMap<String, MutableList<EditableProp>>()
+        table.blobStarts.indices.forEach { i ->
+            collectProperties(bytes, table.blobStarts[i], table.blobEnds[i], result)
+        }
+        return result
     }
+
+    private fun isMetadataPath(path: String): Boolean =
+        path.startsWith("/__local_fixups__") || path.startsWith("/__symbols__")
 
     /**
      * 把 [prop] 的值换成 [values]，数量允许和原来不同。
      *
      * FDT 的属性长度是变长的：增删档位相当于在 struct 块里插入/删除 4 字节，
-     * 后面的字节整体后移/前移。dtbo 表与真正的 vbmeta 之间通常留了一段零填充，
-     * 位移用这段空隙吸收，因此镜像总长不变、vbmeta 位置也不动。
+     * 后面的字节整体后移/前移。dtbo 表与 vbmeta 之间通常留有一段零填充，
+     * 且分区尾部也有零填充，因此镜像总长不变、vbmeta 位置也不动。
      *
      * @return 失败原因；null 表示成功。
      */
@@ -634,15 +719,15 @@ object DtboEditor {
             return "镜像里有 ${table.entryCount} 个 overlay，暂不支持增删档位"
         }
         // 可用的上界是 vbmeta 起点；没有 AVB 时用镜像末尾。
-        val limit = avbVbmetaOffset(bytes)?.takeIf { it > table.blobEnd } ?: bytes.size
-        if (limit <= table.blobEnd) return "镜像里没有给新增档位留出空间"
+        val limit = avbVbmetaOffset(bytes)?.takeIf { it > table.firstEnd } ?: bytes.size
+        if (limit <= table.firstEnd) return "镜像里没有给新增档位留出空间"
         val oldEnd = prop.valueOffset + prop.length
         if (oldEnd > limit) return "档位属性已贴到镜像末尾，无法调整数量"
 
         if (delta > 0) {
             val spare = limit - delta
-            if (spare < table.blobEnd) {
-                val room = (limit - table.blobEnd) / 4
+            if (spare < table.firstEnd) {
+                val room = (limit - table.firstEnd) / 4
                 return "镜像剩余空间不足，最多还能再加 $room 个档位"
             }
             // 被挤掉的 delta 字节必须是空的，否则会覆盖后面的内容。
@@ -663,7 +748,7 @@ object DtboEditor {
         writeU32(bytes, prop.valueOffset - 8, newLength)
 
         // FDT 头：4 totalsize、12 off_dt_strings、36 size_dt_struct。
-        val base = table.blobStart
+        val base = table.firstStart
         writeU32(bytes, base + 4, readU32(bytes, base + 4) + delta)
         writeU32(bytes, base + 36, readU32(bytes, base + 36) + delta)
         val offStrings = readU32(bytes, base + 12)
@@ -673,21 +758,21 @@ object DtboEditor {
 
         // dtbo 表头 total_size 与该 entry 的 dt_size。
         writeU32(bytes, 4, readU32(bytes, 4) + delta)
-        writeU32(bytes, table.entryAt, readU32(bytes, table.entryAt) + delta)
+        writeU32(bytes, table.entriesOffset, readU32(bytes, table.entriesOffset) + delta)
         return null
     }
 
-    /** 遍历 FDT，返回 path -> 属性列表（含属性值在文件中的绝对偏移）。 */
+    /** 遍历 FDT，把 path -> 属性列表追加到 [result]（属性值偏移是文件中的绝对偏移）。 */
     private fun collectProperties(
         bytes: ByteArray,
         base: Int,
         end: Int,
-    ): Map<String, List<EditableProp>> {
+        result: MutableMap<String, MutableList<EditableProp>>,
+    ) {
         val offStruct = readU32(bytes, base + 8)
         val offStrings = readU32(bytes, base + 12)
-        if (offStruct <= 0 || offStrings <= 0) return emptyMap()
+        if (offStruct <= 0 || offStrings <= 0) return
         val stringsBase = base + offStrings
-        val result = LinkedHashMap<String, MutableList<EditableProp>>()
         val path = ArrayDeque<String>()
         val stack = ArrayDeque<MutableList<EditableProp>>()
         var pos = base + offStruct
@@ -698,13 +783,13 @@ object DtboEditor {
                     pos += 4
                     var nameEnd = pos
                     while (nameEnd < end && bytes[nameEnd] != 0.toByte()) nameEnd++
-                    if (nameEnd >= end) return result
+                    if (nameEnd >= end) return
                     val name = String(bytes, pos, nameEnd - pos, Charsets.UTF_8)
                     pos = base + align4(nameEnd + 1 - base)
                     if (name.isNotEmpty()) path.addLast(name)
                     val current = if (path.isEmpty()) "/" else "/" + path.joinToString("/")
-                    result[current] = mutableListOf()
-                    stack.addLast(result[current]!!)
+                    val list = result.getOrPut(current) { mutableListOf() }
+                    stack.addLast(list)
                 }
 
                 FDT_END_NODE -> {
@@ -715,25 +800,24 @@ object DtboEditor {
 
                 FDT_PROP -> {
                     pos += 4
-                    if (pos + 8 > end) return result
+                    if (pos + 8 > end) return
                     val length = readU32(bytes, pos)
                     val nameOff = readU32(bytes, pos + 4)
                     pos += 8
-                    if (length < 0 || pos + length > end) return result
+                    if (length < 0 || pos + length > end) return
                     val name = readCString(bytes, stringsBase + nameOff, end)
                     stack.lastOrNull()?.add(EditableProp(name, pos, length))
                     pos = base + align4(pos + length - base)
                 }
 
                 FDT_NOP -> pos += 4
-                FDT_END -> return result
-                else -> return result
+                FDT_END -> return
+                else -> return
             }
         }
-        return result
     }
 
-    /** 找 AVB footer（magic `AVBf`），可能不在文件末尾（分区有零填充）。 */
+    /** 找 AVB footer（magic `AVBf`），可能远在文件末尾之前（分区尾部有零填充）。 */
     private fun avbFooterOffset(bytes: ByteArray): Int? {
         if (bytes.size < 64) return null
         var i = bytes.size - 64
@@ -741,7 +825,12 @@ object DtboEditor {
             if (bytes[i] == 'A'.code.toByte() && bytes[i + 1] == 'V'.code.toByte() &&
                 bytes[i + 2] == 'B'.code.toByte() && bytes[i + 3] == 'f'.code.toByte()
             ) {
-                return i
+                val vbmeta = readU64(bytes, i + 20)
+                if (vbmeta > 0 && vbmeta + 256 <= bytes.size &&
+                    readU32(bytes, vbmeta.toInt()) == 0x41564230
+                ) {
+                    return i
+                }
             }
             i--
         }
@@ -778,12 +867,16 @@ object DtboEditor {
         val algorithm = readU32(bytes, vb + 28)
         if (algorithm != 0) return false // 有签名，无法重签
 
-        val auxStart = (vb + 256 + authBlockSize).toInt()
-        val auxEnd = (auxStart + auxBlockSize).toInt().coerceAtMost(size)
+        val descriptorsOffset = readU64(bytes, vb + 96)
+        val descriptorsSize = readU64(bytes, vb + 104)
+        val auxStart = (vb + 256 + authBlockSize + descriptorsOffset).toInt()
+        val auxEnd = (auxStart + maxOf(descriptorsSize, auxBlockSize - descriptorsOffset))
+            .toInt().coerceAtMost(size)
         var p = auxStart
         while (p + 16 <= auxEnd) {
             val tag = readU64(bytes, p)
             val numBytes = readU64(bytes, p + 8)
+            if (tag == 0L && numBytes == 0L) break
             if (numBytes < 0 || p + 16 + numBytes > auxEnd) break
             if (tag == 2L) { // hash descriptor
                 val storedSize = readU64(bytes, p + 16)
@@ -871,7 +964,9 @@ object DtboEditor {
         val candidate = raw.split(' ')
             .firstOrNull { it.contains("mdss_dsi_") || it.contains("dsi_") }
             ?: raw.substringBefore(' ')
-        return candidate.substringAfterLast('=').trim().trimEnd(':').trim()
+        val token = candidate.substringAfterLast('=').trim()
+        // cmdline 里面板名后可能紧跟 `:120hz` 等参数，节点名只到第一个冒号为止。
+        return token.substringBefore(':').trim()
     }
 
     /** 刷新率/帧率允许的取值范围（Hz）。 */
