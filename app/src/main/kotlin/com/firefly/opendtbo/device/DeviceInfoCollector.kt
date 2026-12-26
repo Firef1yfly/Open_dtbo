@@ -55,7 +55,7 @@ object DeviceInfoCollector {
     }
 
     /** Executes a command as root via `su -c "<command>"`. Returns empty string on failure. */
-    private fun su(vararg args: String): String = try {
+    fun su(vararg args: String): String = try {
         val command = args.joinToString(" ")
         val proc = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
         val out = proc.inputStream.bufferedReader().use { it.readText().trim() }

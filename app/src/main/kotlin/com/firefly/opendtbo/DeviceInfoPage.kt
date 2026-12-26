@@ -37,7 +37,7 @@ fun DeviceInfoPage(
     ignoredVersion: String?,
     onUpdateClick: (UpdateChecker.UpdateInfo) -> Unit,
     updateStatus: String,
-    onCheckUpdate: () -> Unit,
+    onOpenDtbo: () -> Unit,
 ) {
     var info by remember { mutableStateOf(AppState.deviceInfo) }
     var loading by remember { mutableStateOf(AppState.deviceInfo == null) }
@@ -58,10 +58,10 @@ fun DeviceInfoPage(
     ) {
         item(key = "root_status_card") {
             RootStatusCard(
-                rootGranted = if (loading && info == null) null else (info?.rootGranted == true),
+                accessLevel = if (loading && AppState.deviceInfo == null) null else AppState.accessLevel,
                 appVersion = BuildConfig.VERSION_NAME,
                 updateStatus = updateStatus,
-                onCheckUpdate = onCheckUpdate,
+                onManageDtbo = onOpenDtbo,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }

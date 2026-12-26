@@ -65,6 +65,68 @@ object DtboParser {
     private const val FDT_END = 9
 
     /**
+     * 仅解析表头 + 全部 overlay 条目（不展开 FDT 节点树），供启动时静默读取使用。
+     * 像小米 13 Ultra 这类 57 overlay / 7 万节点 / 37 万属性的镜像，全量展开会
+     * 在 Dalvik 堆上生成数十万字符串对象并触发 OOM 闪退；首页只需表项概要，
+     * 因此启动路径只调用本方法。
+     */
+    fun parseHeader(bytes: ByteArray): DtboTable {
+        if (bytes.size < 32) throw IllegalArgumentException("文件过小，不是 dtbo 镜像")
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+        val magic = buf.int
+        if (magic != DT_TABLE_MAGIC) {
+            throw IllegalArgumentException("dtbo 表头 magic 不匹配：0x%08x".format(magic))
+        }
+        val totalSize = buf.int.toUInt().toLong()
+        if (totalSize <= 0) throw IllegalArgumentException("dtbo 表头 total_size 异常：$totalSize")
+        val headerSize = buf.int
+        val entrySize = buf.int
+        val entryCount = buf.int
+        val entriesOffset = buf.int
+        val pageSize = buf.int
+        val version = buf.int
+        if (entryCount !in 0..4096 || entriesOffset < 0 || entriesOffset >= bytes.size) {
+            throw IllegalArgumentException("dtbo 表头字段异常（entryCount=$entryCount）")
+        }
+        if (totalSize > bytes.size.toLong()) {
+            throw IllegalArgumentException(
+                "dtbo 镜像不完整：表头声明 %d 字节，实际只有 %d 字节".format(totalSize, bytes.size),
+            )
+        }
+        val stride = if (entrySize >= 32) entrySize.coerceAtMost(256) else 32
+        val overlays = (0 until entryCount).map { index ->
+            val base = entriesOffset.toLong() + index.toLong() * stride
+            if (base < 0 || base + 16 > bytes.size) {
+                throw IllegalArgumentException("dtbo 条目越界")
+            }
+            buf.position(base.toInt())
+            val dtSize = buf.int
+            val dtOffset = buf.int.toUInt().toLong()
+            val id = buf.int
+            val rev = buf.int
+            DtboOverlay(
+                index = index,
+                id = id,
+                rev = rev,
+                offset = dtOffset,
+                size = dtSize,
+                nodes = emptyList(),
+                extractedFile = null,
+            )
+        }
+        return DtboTable(
+            magic = magic,
+            totalSize = totalSize,
+            headerSize = headerSize,
+            entrySize = entrySize,
+            entryCount = entryCount,
+            pageSize = pageSize,
+            version = version,
+            overlays = overlays,
+        )
+    }
+
+    /**
      * Parses [image]. When [extractDir] is given, every overlay is also written
      * out as `<extractDir>/overlay_<index>.dtb`.
      *

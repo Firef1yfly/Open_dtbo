@@ -14,8 +14,8 @@ android {
         applicationId = "com.firefly.opendtbo"
         minSdk = 33
         targetSdk = 37
-        versionCode = 18
-        versionName = "2.16"
+        versionCode = 19
+        versionName = "2.17"
     }
 
     buildTypes {

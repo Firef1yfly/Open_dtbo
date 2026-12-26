@@ -74,6 +74,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.icon.symbol.Battery
 import top.yukonga.miuix.kmp.icon.symbol.Data
 import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
+import top.yukonga.miuix.kmp.icon.symbol.Rocket
 import top.yukonga.miuix.kmp.icon.symbol.ScreenSize
 import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.nav.core.NavController
@@ -91,8 +92,8 @@ import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 private enum class Page(val label: String, val icon: ImageVector) {
     Device("设备信息", MiuixIcons.Symbol.HomeScreen.toImageVector()),
     Screen("屏幕", MiuixIcons.Symbol.ScreenSize.toImageVector()),
-    Battery("电池和充电（实验性功能）", MiuixIcons.Symbol.Battery.toImageVector()),
-    Dtbo("DTBO 分区", MiuixIcons.Symbol.Data.toImageVector()),
+    LiveOc("临时屏幕超频", MiuixIcons.Symbol.Rocket.toImageVector()),
+    Battery("电池和充电", MiuixIcons.Symbol.Battery.toImageVector()),
     Settings("设置", MiuixIcons.Symbol.Settings.toImageVector()),
 }
 
@@ -107,6 +108,7 @@ private sealed interface Route : NavKey {
     @Serializable data object Main : Route
     @Serializable data object About : Route
     @Serializable data object RefreshRate : Route
+    @Serializable data object Dtbo : Route
     @Serializable data object DtboUnpack : Route
     @Serializable data object DtboPack : Route
     @Serializable data object DtboPackMenu : Route
@@ -140,8 +142,8 @@ fun MiuixDemoApp() {
     var updateInfo by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var ignoredVersion by remember { mutableStateOf<String?>(null) }
-    // 首页绿色卡片下的小字：检查更新状态。
-    var updateStatus by remember { mutableStateOf("点击检查更新") }
+    // 首页绿色卡片下的小字：检查更新结果（启动静默检查，卡片点击已改为进入 DTBO 分区管理）。
+    var updateStatus by remember { mutableStateOf("") }
 
     // 电池页首次点击警告：每次启动 App 第一次进电池页时弹一次。
     var showBatteryWarning by remember { mutableStateOf(false) }
@@ -154,48 +156,42 @@ fun MiuixDemoApp() {
     // 只读模式下「重新检测 Root」的结果提示（是否已恢复写权限）。
     var rootRecheckResult by remember { mutableStateOf<String?>(null) }
 
-    // 检查更新：启动时静默检查，点击卡片时带状态提示。发现新版本且未被忽略则弹窗。
-    suspend fun doCheckUpdate(silent: Boolean) {
-        if (!silent) updateStatus = "正在检查更新…"
+    // 检查更新：启动时静默检查。发现新版本且未被忽略则弹窗。
+    suspend fun doCheckUpdate() {
         UpdateChecker.check().fold(
             onSuccess = { info ->
-                when {
-                    info == null -> {
-                        if (!silent) updateStatus = "已是最新版本"
-                    }
-                    info.version == ignoredVersion -> {
-                        if (!silent) updateStatus = "已忽略该版本（${info.version}）"
-                    }
-                    else -> {
-                        updateInfo = info
-                        updateStatus = "发现新版本 ${info.version}"
-                        if (welcomeDone) showUpdateDialog = true
-                    }
+                if (info != null && info.version != ignoredVersion) {
+                    updateInfo = info
+                    updateStatus = "发现新版本 ${info.version}"
+                    if (welcomeDone) showUpdateDialog = true
                 }
             },
-            onFailure = {
-                if (!silent) updateStatus = "检查失败，请检查网络"
-            },
+            onFailure = { },
         )
     }
 
-    // 决定是否需要显示欢迎流程，并据此恢复只读状态（两者共用同一次 root 检测）：
+    // 决定是否需要显示欢迎流程，并据此恢复访问级别（共用同一次 root 检测）：
     // - 没有完成记录（首次安装 / 首次从无欢迎页版本升级）→ 弹欢迎页；
-    // - root 失效且本版本未确认只读 → 弹欢迎页（用户可选「仅预览」）；
-    // - root 已恢复 → 即使历史确认过只读也必须解除，避免授予 root 后仍卡在只读。
+    // - root 失效且本版本未确认降级 → 弹欢迎页（用户可选「仅预览」）；
+    // - 持久化 Root → 完整模式；临时 Root → 仅临时超频模式；无 Root → 只读预览。
     // 后续版本升级因已有完成记录不再弹。
     LaunchedEffect(Unit) {
         val version = BuildConfig.VERSION_NAME
         val doneVersion = AppSettings.loadWelcomeVersion(context)
-        val rootOk = withContext(Dispatchers.IO) { DeviceInfoCollector.isRootAvailable() }
         val ackVersion = AppSettings.loadReadonlyAckVersion(context)
-        val needWelcome = doneVersion.isBlank() || (!rootOk && ackVersion != version)
+        val capability = withContext(Dispatchers.IO) {
+            val rootOk = DeviceInfoCollector.isRootAvailable()
+            if (!rootOk) AccessLevel.READ_ONLY
+            else if (SelfCheckRunner.isPersistentRoot()) AccessLevel.FULL
+            else AccessLevel.TEMP_OC
+        }
+        val needWelcome = doneVersion.isBlank() || (capability == AccessLevel.READ_ONLY && ackVersion != version)
         welcomeDone = !needWelcome
         // 只读只在「确实无 root」时保持；root 恢复后清除标记并解除只读。
-        if (!rootOk && ackVersion == version) {
-            AppState.previewOnly = true
+        if (capability == AccessLevel.READ_ONLY && ackVersion == version) {
+            AppState.accessLevel = AccessLevel.READ_ONLY
         } else {
-            AppState.previewOnly = false
+            AppState.accessLevel = capability
             if (ackVersion == version) AppSettings.clearReadonlyAckVersion(context)
         }
         welcomeChecked = true
@@ -212,18 +208,26 @@ fun MiuixDemoApp() {
     // 先清掉旧版本持久化保存的忽略记录，避免升级后仍被旧值压制提示。
     LaunchedEffect(Unit) {
         UpdateChecker.clearLegacyIgnoredVersion(context)
-        doCheckUpdate(silent = true)
+        doCheckUpdate()
     }
 
-    // 只读模式下重新检测 Root：已授予则清除只读标记，解除对所有写操作的限制。
+    // 只读模式下重新检测 Root：已授予则按实际能力恢复完整或临时超频模式。
     fun recheckRoot() {
         scope.launch {
-            val rootOk = withContext(Dispatchers.IO) { DeviceInfoCollector.isRootAvailable() }
-            if (rootOk) {
-                AppState.previewOnly = false
+            val capability = withContext(Dispatchers.IO) {
+                val rootOk = DeviceInfoCollector.isRootAvailable()
+                if (!rootOk) AccessLevel.READ_ONLY
+                else if (SelfCheckRunner.isPersistentRoot()) AccessLevel.FULL
+                else AccessLevel.TEMP_OC
+            }
+            if (capability != AccessLevel.READ_ONLY) {
+                AppState.accessLevel = capability
                 AppSettings.clearReadonlyAckVersion(context)
-                rootRecheckResult = "已检测到 Root 权限，读写功能已恢复"
-                // root 恢复后镜像可写，重新静默读取以便创建官方备份。
+                rootRecheckResult = if (capability == AccessLevel.FULL) {
+                    "已检测到持久化 Root，读写功能已恢复"
+                } else {
+                    "已检测到临时 Root，可使用临时屏幕超频"
+                }
                 AppState.readDtbo(context)
             } else {
                 rootRecheckResult = "仍未获取到 Root 权限，请在 Root 管理器中授予后重试"
@@ -288,6 +292,7 @@ fun MiuixDemoApp() {
                         currentPage = currentPage,
                         onPageChange = { currentPage = it },
                         onOpenRefreshRate = { navController.push(Route.RefreshRate) },
+                        onOpenDtbo = { navController.push(Route.Dtbo) },
                         onOpenUnpack = { navController.push(Route.DtboUnpack) },
                         onOpenPack = { navController.push(Route.DtboPack) },
                         onShowAbout = { navController.push(Route.About) },
@@ -314,7 +319,6 @@ fun MiuixDemoApp() {
                             showUpdateDialog = true
                         },
                         updateStatus = updateStatus,
-                        onCheckUpdate = { scope.launch { doCheckUpdate(silent = false) } },
                         onBatteryTabClick = {
                             if (!AppState.batteryWarningShown) {
                                 AppState.batteryWarningShown = true
@@ -331,6 +335,19 @@ fun MiuixDemoApp() {
                         onBack = { navController.pop() },
                         blurBars = blurBars,
                     ) { padding -> RefreshRatePage(innerPadding = padding) }
+                }
+                entry<Route.Dtbo> {
+                    SubScreen(
+                        title = "DTBO 分区",
+                        onBack = { navController.pop() },
+                        blurBars = blurBars,
+                    ) { padding ->
+                        DtboPage(
+                            innerPadding = padding,
+                            onOpenUnpack = { navController.push(Route.DtboUnpack) },
+                            onOpenPack = { navController.push(Route.DtboPack) },
+                        )
+                    }
                 }
                 entry<Route.About> {
                     AboutPage(onBack = { navController.pop() })
@@ -473,11 +490,15 @@ fun MiuixDemoApp() {
                 scaleOut(targetScale = 0.96f, animationSpec = tween(360)),
         ) {
             Box(Modifier.fillMaxSize()) {
-                WelcomePage { previewOnly ->
+                WelcomePage { level ->
                     val version = BuildConfig.VERSION_NAME
                     AppSettings.saveWelcomeVersion(context, version)
-                    AppState.previewOnly = previewOnly
-                    if (previewOnly) AppSettings.saveReadonlyAckVersion(context, version)
+                    AppState.accessLevel = level
+                    if (level == AccessLevel.READ_ONLY) {
+                        AppSettings.saveReadonlyAckVersion(context, version)
+                    } else {
+                        AppSettings.clearReadonlyAckVersion(context)
+                    }
                     welcomeDone = true
                 }
             }
@@ -490,21 +511,39 @@ fun MiuixDemoApp() {
 private fun rememberBarStyle(blurBars: Boolean): BarStyle {
     val backdrop = rememberLayerBackdrop()
     val density = LocalDensity.current
+    // 缓存整个 BarStyle：drawBackdrop 的 effects lambda 每次重组新建会让
+    // DrawBackdropNode.update 失效并重建模糊管线，滚动/切页时造成明显掉帧。
+    // 外观与模糊半径完全不变，只消除重复创建。
+    val blurRadiusPx = 24f * density.density
+    val modifier = rememberBarBlurModifier(blurBars, backdrop, blurRadiusPx)
     val color = if (blurBars) {
         MiuixTheme.colorScheme.surface.copy(alpha = 0.72f)
     } else {
         MiuixTheme.colorScheme.surface
     }
-    val modifier = if (blurBars) {
+    return BarStyle(color, modifier, backdrop)
+}
+
+/**
+ * 缓存 drawBackdrop 的 Modifier 与 effects lambda：每次重组新建 lambda 会让
+ * DrawBackdropNode.update 失效并重建模糊管线，滚动/切页时造成明显掉帧。
+ * 外观与模糊半径完全不变，只消除重复创建。
+ */
+@Composable
+private fun rememberBarBlurModifier(
+    blurBars: Boolean,
+    backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
+    blurRadiusPx: Float,
+): Modifier = remember(blurBars, backdrop, blurRadiusPx) {
+    if (blurBars) {
         Modifier.drawBackdrop(
             backdrop = backdrop,
             shape = { RectangleShape },
-            effects = { blur(24f * density.density) },
+            effects = { blur(blurRadiusPx) },
         )
     } else {
         Modifier
     }
-    return BarStyle(color, modifier, backdrop)
 }
 
 private class BarStyle(
@@ -519,6 +558,7 @@ private fun MainScreen(
     currentPage: Page,
     onPageChange: (Page) -> Unit,
     onOpenRefreshRate: () -> Unit,
+    onOpenDtbo: () -> Unit,
     onOpenUnpack: () -> Unit,
     onOpenPack: () -> Unit,
     onShowAbout: () -> Unit,
@@ -533,7 +573,6 @@ private fun MainScreen(
     ignoredVersion: String?,
     onUpdateClick: (UpdateChecker.UpdateInfo) -> Unit,
     updateStatus: String,
-    onCheckUpdate: () -> Unit,
     onBatteryTabClick: () -> Unit,
     rootRecheckResult: String?,
     onRecheckRoot: () -> Unit,
@@ -581,9 +620,9 @@ private fun MainScreen(
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
                 .background(MiuixTheme.colorScheme.surface),
         ) {
-            // 只读预览模式提示：自检未通过时以「仅预览」进入，禁用所有修改/刷入操作。
-            // 提供「重新检测 Root」入口：授予 Root 后无需清除数据即可恢复写权限。
-            if (AppState.previewOnly) {
+            // 受限模式提示：仅临时超频模式允许使用临时屏幕超频，禁用分区/节点写入；
+            // 只读预览模式则全部禁用。提供「重新检测 Root」入口以恢复能力。
+            if (AppState.accessLevel != AccessLevel.FULL) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -599,7 +638,11 @@ private fun MainScreen(
                     ) {
                         Column {
                             Text(
-                                text = "只读预览模式：修改、刷入与备份操作已禁用",
+                                text = if (AppState.accessLevel == AccessLevel.TEMP_OC) {
+                                    "临时 Root 模式：仅可使用「临时屏幕超频」，分区修改与刷入已禁用"
+                                } else {
+                                    "只读预览模式：修改、刷入与备份操作已禁用"
+                                },
                                 style = MiuixTheme.textStyles.body2,
                                 color = MiuixTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp),
@@ -631,6 +674,9 @@ private fun MainScreen(
                         PageTransitions.Kind.PagerBackward
                     }
                 },
+                // 切页动画期间只保留当前/目标页，避免多页同时驻留导致 Compose 重组与
+                // 模糊层录制开销翻倍；整幅滑动动画与弹簧参数保持不变。
+                contentKey = { it },
                 label = "tabTransition",
             ) { targetPage ->
                 Box(
@@ -646,18 +692,14 @@ private fun MainScreen(
                             ignoredVersion = ignoredVersion,
                             onUpdateClick = onUpdateClick,
                             updateStatus = updateStatus,
-                            onCheckUpdate = onCheckUpdate,
+                            onOpenDtbo = onOpenDtbo,
                         )
                         Page.Screen -> ScreenPage(
                             innerPadding = innerPadding,
                             onOpenRefreshRate = onOpenRefreshRate,
                         )
                         Page.Battery -> BatteryPage(innerPadding = innerPadding)
-                        Page.Dtbo -> DtboPage(
-                            innerPadding = innerPadding,
-                            onOpenUnpack = onOpenUnpack,
-                            onOpenPack = onOpenPack,
-                        )
+                        Page.LiveOc -> LiveOcPage(innerPadding = innerPadding)
                         Page.Settings -> SettingsPage(
                             innerPadding = innerPadding,
                             themeMode = themeMode,

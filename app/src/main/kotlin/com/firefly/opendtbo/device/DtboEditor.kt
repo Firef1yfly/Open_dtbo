@@ -663,14 +663,15 @@ object DtboEditor {
         val entrySize = readU32(bytes, 12)
         val pageSize = readU32(bytes, 24)
         if (entryCount <= 0 || entryCount > 4096 || entriesOffset < 0 || entriesOffset + 16 > bytes.size) return null
-        val stride = if (entrySize >= 32) entrySize else 32
+        val stride = if (entrySize >= 32) entrySize.coerceAtMost(256) else 32
         val starts = mutableListOf<Int>()
         val ends = mutableListOf<Int>()
         for (i in 0 until entryCount) {
-            val entryAt = entriesOffset + i * stride
-            if (entryAt + 16 > bytes.size) return null
-            val dtSize = readU32(bytes, entryAt)
-            val start = readU32(bytes, entryAt + 4)
+            val entryAt = entriesOffset.toLong() + i.toLong() * stride
+            if (entryAt < 0 || entryAt + 16 > bytes.size) return null
+            val at = entryAt.toInt()
+            val dtSize = readU32(bytes, at)
+            val start = readU32(bytes, at + 4)
             val end = (start.toLong() + dtSize.toUInt().toLong()).coerceIn(start.toLong(), bytes.size.toLong()).toInt()
             if (end - start < 40 || start < 0 || start >= bytes.size) return null
             if (readU32(bytes, start) != FDT_MAGIC) return null
@@ -769,9 +770,10 @@ object DtboEditor {
         end: Int,
         result: MutableMap<String, MutableList<EditableProp>>,
     ) {
+        if (base < 0 || end > bytes.size || end - base < 40) return
         val offStruct = readU32(bytes, base + 8)
         val offStrings = readU32(bytes, base + 12)
-        if (offStruct <= 0 || offStrings <= 0) return
+        if (offStruct <= 0 || offStrings <= 0 || offStruct >= end - base || offStrings >= end - base) return
         val stringsBase = base + offStrings
         val path = ArrayDeque<String>()
         val stack = ArrayDeque<MutableList<EditableProp>>()
@@ -805,6 +807,7 @@ object DtboEditor {
                     val nameOff = readU32(bytes, pos + 4)
                     pos += 8
                     if (length < 0 || pos + length > end) return
+                    if (nameOff < 0 || nameOff >= end - stringsBase) return
                     val name = readCString(bytes, stringsBase + nameOff, end)
                     stack.lastOrNull()?.add(EditableProp(name, pos, length))
                     pos = base + align4(pos + length - base)

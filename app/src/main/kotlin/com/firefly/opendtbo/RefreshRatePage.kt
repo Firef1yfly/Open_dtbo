@@ -49,7 +49,7 @@ import com.firefly.opendtbo.device.PanelTuning
  *
  * 页面只展示当前值，点某一项才弹窗修改；档位可以增删，数量变化会在打包时
  * 修改设备树结构。改动只落在内存里的 [AppState.panelPatch]，真正写进镜像要在
- * 「DTBO 分区 → 打包 dtbo 镜像」里执行。
+ * 返回首页点击绿色状态卡进入「DTBO 分区」后执行打包与刷入。
  */
 @Composable
 fun RefreshRatePage(innerPadding: PaddingValues) {
@@ -253,7 +253,7 @@ private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) 
 
         item(key = "hint") {
             Text(
-                text = "改动只保存在内存里。要写入分区，请到「DTBO 分区」页执行打包与刷入。" +
+                text = "改动只保存在内存里。要刷写分区，请返回首页点击绿色状态卡（「点击管理 DTBO 分区」）进入分区管理，执行打包与刷入。" +
                     "增删档位会改变设备树结构，与原厂面板参数不一致时可能黑屏。" +
                     (if (!hasDfps) " 该面板不支持增删 DFPS 档位，只能改写帧率/时钟。" else ""),
                 style = MiuixTheme.textStyles.body2,

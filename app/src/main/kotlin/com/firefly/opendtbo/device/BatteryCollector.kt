@@ -197,18 +197,52 @@ object BatteryCollector {
         val textNode: Boolean = false,
     )
 
-    private fun resolve(spec: NodeSpec): String? {
-        if (!isRootAvailable()) return null
-        return spec.paths.firstOrNull { path ->
-            suExit("test", "-e", path) == 0 && su("cat", path).isNotBlank()
+    /**
+     * 一次 root 调用批量探测所有候选节点并回读，避免「每个候选路径一次 su -c」造成的
+     * 上百次进程创建（首次进入电池页卡顿的主因）。输出格式：每行 `路径\t内容`，
+     * 空文件输出 `路径\t`；未找到的路径不输出。返回值按路径索引，行为完全不变。
+     */
+    private fun probePaths(paths: List<String>): Map<String, String> {
+        if (paths.isEmpty() || !isRootAvailable()) return emptyMap()
+        val script = buildString {
+            for (path in paths) {
+                append("if [ -r '$path' ]; then printf '%s\\t' '$path'; cat '$path' 2>/dev/null | tr '\\n' ' '; printf '\\n'; fi; ")
+            }
         }
+        return su(script).lineSequence().mapNotNull { line ->
+            val tab = line.indexOf('\t').takeIf { it > 0 } ?: return@mapNotNull null
+            line.substring(0, tab) to line.substring(tab + 1).trim()
+        }.toMap()
     }
 
+    private fun resolve(spec: NodeSpec, probed: Map<String, String>): String? =
+        spec.paths.firstOrNull { path -> probed.containsKey(path) && !probed[path].isNullOrBlank() }
+
     /** 读取全部节点，构造分组。必须在 IO 线程调用。 */
-    fun collect(): List<Group> = listOf(
-        Group("电池", BATTERY_NODES.map(::readNode)),
-        Group("充电", CHARGING_NODES.map(::readNode)),
-    )
+    fun collect(): List<Group> {
+        val specs = BATTERY_NODES + CHARGING_NODES
+        val allPaths = specs.flatMap { it.paths }.distinct()
+        val probed = probePaths(allPaths)
+        val battery = BATTERY_NODES.map { readNode(it, probed) }
+        val charging = CHARGING_NODES.map { readNode(it, probed) }
+        // 实时电流中位数采样 5 次：合并为一次 su 调用。
+        val currentNode = (battery + charging).firstOrNull { it.key == "current_now" && it.path != null }
+        if (currentNode != null) {
+            val path = currentNode.path!!
+            val samples = su(buildString {
+                append("for i in 1 2 3 4 5; do cat '$path' 2>/dev/null; ")
+                append("[ \$i -lt 5 ] && sleep 0.05; done")
+            }).lineSequence().mapNotNull { it.trim().toLongOrNull() }.sorted().toList()
+            if (samples.isNotEmpty()) {
+                val median = samples[samples.size / 2].toString()
+                return listOf(
+                    Group("电池", battery.map { if (it.key == "current_now") it.copy(value = median) else it }),
+                    Group("充电", charging.map { if (it.key == "current_now") it.copy(value = median) else it }),
+                )
+            }
+        }
+        return listOf(Group("电池", battery), Group("充电", charging))
+    }
 
     /**
      * 读取当前活跃充电协议。必须在 IO 线程调用。
@@ -217,56 +251,52 @@ object BatteryCollector {
      * 后者通过 request_vdm_cmd 是否存在来定位实际目录（不同内核挂点不同）。
      */
     fun collectChargeProtocol(): ChargeProtocol {
-        val usbBase = listOf(
-            "/sys/class/power_supply/usb",
-            "/sys/class/power_supply/battery",
-            "/sys/class/power_supply/qcom-battmgr-usb",
-        ).firstOrNull { suExit("test", "-d", it) == 0 }
-
-        // su 把 stderr 合并进 stdout，cat 一个不存在的节点会返回
-        // "cat: ... No such file or directory"。必须先探测可读性、再过滤错误文本，
-        // 否则会把报错当成协议值显示在界面上。
-        fun readFrom(vararg paths: String): String? {
-            for (path in paths) {
-                if (path.isBlank() || path.startsWith("null/")) continue
-                if (suExit("test", "-r", path) != 0) continue
-                val value = su("cat", path).trim()
-                if (value.isBlank()) continue
-                if (value.startsWith("cat:") ||
-                    value.contains("No such file", ignoreCase = true) ||
-                    value.contains("Permission denied", ignoreCase = true) ||
-                    value.contains("Invalid argument", ignoreCase = true)
-                ) continue
-                return value
-            }
-            return null
-        }
-
-        // 小米私有节点的挂点各机型不同：新版在 /sys/class/qcom-battery，
-        // 协商信息在 mca_strategy_pd_auth、功率在 mca_business_charger 等。
-        // 用特征节点反查父目录，避免写死某一个路径。
+        if (!isRootAvailable()) return ChargeProtocol(null, null, null, null, null, null)
+        // 一次 su 调用完成：定位 power_supply 目录、单次 find 反查小米私有节点挂点、
+        // 批量回读所有协议候选路径。输出 `路径\t内容`，避免上百次 su 进程创建。
+        val script = """
+            for d in /sys/class/power_supply/usb /sys/class/power_supply/battery /sys/class/power_supply/qcom-battmgr-usb; do
+                [ -d "${'$'}d" ] && { echo "BASE=${'$'}d"; break; }
+            done
+            find /sys/devices \( -name request_vdm_cmd -o -name adapter_id -o -name power_max \) 2>/dev/null
+            for p in \
+                /sys/class/qcom-battery/real_type /sys/class/qcom-battery/adapter_id \
+                /sys/class/qcom-battery/adapter_svid /sys/class/qcom-battery/power_max \
+                /sys/class/power_supply/battery/charge_type; do
+                if [ -r "${'$'}p" ]; then printf 'VAL:%s\t' "${'$'}p"; cat "${'$'}p" 2>/dev/null | tr '\n' ' '; printf '\n'; fi
+            done
+        """.trimIndent()
+        val lines = su(script).lineSequence().map { it.trim() }.toList()
+        val usbBase = lines.firstOrNull { it.startsWith("BASE=") }?.removePrefix("BASE=")
         val privateDirs = buildList {
             add("/sys/class/qcom-battery")
-            listOf("request_vdm_cmd", "adapter_id", "power_max").forEach { marker ->
-                su("find /sys/devices -name $marker 2>/dev/null")
-                    .lineSequence().map { it.trim() }.filter { it.isNotBlank() }
-                    .forEach { add(it.substringBeforeLast('/')) }
-            }
+            lines.filter { it.startsWith("/sys/devices/") }.forEach { add(it.substringBeforeLast('/')) }
         }.distinct()
+        val values = lines.mapNotNull { line ->
+            if (!line.startsWith("VAL:")) return@mapNotNull null
+            val body = line.removePrefix("VAL:")
+            val tab = body.indexOf('\t').takeIf { it > 0 } ?: return@mapNotNull null
+            body.substring(0, tab) to body.substring(tab + 1).trim()
+        }.toMap().toMutableMap()
+
+        // 私有目录里的 5 个协议字段合并一次批量读取。
+        val extraPaths = privateDirs.flatMap { dir ->
+            listOf("real_type", "adapter_id", "adapter_svid", "power_max").map { "$dir/$it" }
+        } + listOfNotNull(usbBase?.let { "$it/usb_type" }, usbBase?.let { "$it/type" }, usbBase?.let { "$it/charge_type" })
+        val extra = probePaths(extraPaths.distinct())
+        values.putAll(extra)
+
+        fun readFrom(vararg paths: String): String? = paths.firstOrNull { path ->
+            path.isNotBlank() && !path.startsWith("null/") && !values[path].isNullOrBlank()
+        }?.let { values[it] }
 
         fun readPrivate(name: String): String? =
             readFrom(*(privateDirs.map { "$it/$name" }).toTypedArray())
 
         val realType = readPrivate("real_type")
-        val usbType = readFrom(
-            "$usbBase/usb_type",
-            "$usbBase/type",
-        )
+        val usbType = readFrom("$usbBase/usb_type", "$usbBase/type")
         // charge_type 在 battery 下（快充档位 Trickle/Fast/Taper），不在 usb 下。
-        val chargeType = readFrom(
-            "/sys/class/power_supply/battery/charge_type",
-            "$usbBase/charge_type",
-        )
+        val chargeType = readFrom("/sys/class/power_supply/battery/charge_type", "$usbBase/charge_type")
         // 全 0 的适配器 ID/SVID 与 0W 功率表示"未协商/无意义"，不展示。
         fun meaningfulId(value: String?): String? = value?.takeIf {
             it.isNotBlank() && it.any { c -> c != '0' }
@@ -278,40 +308,18 @@ object BatteryCollector {
         return ChargeProtocol(realType, usbType, chargeType, adapterId, adapterSvid, powerMax)
     }
 
-    private fun readNode(spec: NodeSpec): BatteryNode {
-        val path = resolve(spec)
-        val value = if (path == null) {
-            ""
-        } else if (spec.key == "current_now") {
-            // 高通电量计的 current_now 符号在不同充电态不自洽（SDP 为正、PD 快充可能为负），
-            // 且快充协商/插拔瞬间会吐出异常尖峰。连续采样取中位数滤掉尖峰。
-            medianOf(path, times = 5, intervalMs = 50)
-        } else {
-            su("cat", path).trim()
-        }
-        val writable = path != null && !spec.readOnly && !spec.textNode &&
-            suExit("test", "-w", path!!) == 0
+    private fun readNode(spec: NodeSpec, probed: Map<String, String>): BatteryNode {
+        val path = resolve(spec, probed)
+        val value = path?.let { probed[it] }.orEmpty()
         return BatteryNode(
             key = spec.key,
             label = spec.label,
             path = path,
             value = value.ifBlank { "未找到" },
             unit = spec.unit,
-            writable = writable,
+            writable = false, // 配置类节点已停用；实时状态只读，不再逐个 test -w。
             hint = spec.hint,
         )
-    }
-
-    /** 多次读取同一节点取中位数，滤掉瞬时尖峰。必须在 IO 线程调用。 */
-    private fun medianOf(path: String, times: Int, intervalMs: Long): String {
-        val samples = mutableListOf<Long>()
-        repeat(times) { i ->
-            su("cat", path).trim().toLongOrNull()?.let { samples.add(it) }
-            if (i < times - 1) Thread.sleep(intervalMs)
-        }
-        if (samples.isEmpty()) return ""
-        samples.sort()
-        return samples[samples.size / 2].toString()
     }
 
     /** 写入一个节点，返回是否成功。必须在 IO 线程调用。 */

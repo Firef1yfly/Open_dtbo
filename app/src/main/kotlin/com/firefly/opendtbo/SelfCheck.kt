@@ -96,20 +96,26 @@ object SelfCheckRunner {
         return listOf(qualcommItem, xiaomiItem, osItem)
     }
 
-    /**
-     * 是否为持久化 Root（KernelSU / Magisk / APatch）。
-     * 临时 Root（如 adb root、一次性 root）无 /data/adb 下的持久目录，判为错误。
-     */
-    private fun checkPersistentRoot(): SelfCheckItem {
+    /** 是否为持久化 Root（KernelSU / Magisk / APatch）。临时 Root 无 /data/adb 持久目录。 */
+    fun isPersistentRoot(): Boolean {
         val context = su("id", "-Z")
-        val persistent = listOf("ksu", "magisk", "apatch").any { marker ->
+        return listOf("ksu", "magisk", "apatch").any { marker ->
             context.contains(marker, true) ||
                 suExit("test", "-e", "/data/adb/$marker") == 0
         }
+    }
+
+    /**
+     * 持久化 Root 检查：临时 Root 无法启用完整 DTBO 分区读写，但允许使用临时屏幕超频。
+     * 因此该项仍按 ERROR 阻止进入完整模式，欢迎页会提供「仅临时超频」入口。
+     */
+    private fun checkPersistentRoot(): SelfCheckItem {
+        val context = su("id", "-Z")
+        val persistent = isPersistentRoot()
         return SelfCheckItem(
             title = "持久化 Root",
             detail = if (persistent) "已检测到持久化 Root（$context）"
-                     else "临时 Root 不受支持，请使用 KernelSU / Magisk 完整环境",
+                     else "检测到临时 Root：仅可使用临时屏幕超频，DTBO 分区修改与刷入不可用",
             status = if (persistent) SelfCheckStatus.PASS else SelfCheckStatus.ERROR,
         )
     }

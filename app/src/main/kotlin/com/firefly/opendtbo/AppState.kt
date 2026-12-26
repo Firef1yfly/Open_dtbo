@@ -77,10 +77,18 @@ object AppState {
     var batteryWarningShown: Boolean by mutableStateOf(false)
 
     /**
-     * 只读预览模式：欢迎自检未通过时选择「仅预览」进入。
-     * 此模式下禁用所有会修改设备分区或节点的操作，仅保留查看。
+     * 访问级别：由欢迎流程根据 Root 能力决定。
+     * - [AccessLevel.FULL]：持久化 Root，全部功能可用；
+     * - [AccessLevel.TEMP_OC]：临时 Root，仅允许临时屏幕超频；
+     * - [AccessLevel.READ_ONLY]：无可用 Root，只读预览。
      */
-    var previewOnly: Boolean by mutableStateOf(false)
+    var accessLevel: AccessLevel by mutableStateOf(AccessLevel.FULL)
+
+    /** 只读预览模式：无可用 Root，仅保留查看。 */
+    val previewOnly: Boolean get() = accessLevel == AccessLevel.READ_ONLY
+
+    /** 完整分区权限：仅持久化 Root 可用，控制 DTBO 分区/电池节点写入与备份。 */
+    val fullAccess: Boolean get() = accessLevel == AccessLevel.FULL
 
     /** 采集电池/充电节点（IO 线程），可选强制刷新。 */
     suspend fun ensureBatteryGroups(force: Boolean = false): List<BatteryCollector.Group> {
@@ -98,9 +106,9 @@ object AppState {
         return fresh
     }
 
-    /** 写入一个电池/充电节点（IO 线程）。只读预览模式禁止写入。 */
+    /** 写入一个电池/充电节点（IO 线程）。仅完整模式允许写入。 */
     suspend fun writeBatteryNode(node: BatteryNode, value: String): Boolean {
-        if (previewOnly) return false
+        if (!fullAccess) return false
         return withContext(Dispatchers.IO) { BatteryCollector.write(node, value) }
     }
 
@@ -131,7 +139,7 @@ object AppState {
                 val snapshot = DeviceInfoCollector.readDtboBytes()
                 val bytes = snapshot.bytes
                 val table = try {
-                    DtboParser.parseBytes(bytes)
+                    DtboParser.parseHeader(bytes)
                 } catch (e: IllegalArgumentException) {
                     // 分区不是标准 dtbo 表（例如部分机型的打包格式不同）：保留原始快照供解包页展示原因，
                     // 其余页面降级为空状态，不让启动流程崩溃。
@@ -154,7 +162,7 @@ object AppState {
                 val shutdown = DtboEditor.readShutdownVoltageBytes(bytes)
                 val charge = DtboEditor.readChargeInfoBytes(bytes)
                 // 首次读取时自动保存一份原版（官方）备份，供后续恢复；只读预览模式跳过。
-                if (!previewOnly) DtboBackupManager.ensureOfficial(appContext)
+                if (fullAccess) DtboBackupManager.ensureOfficial(appContext)
                 withContext(Dispatchers.Main) {
                     dtboDump = DtboDumpInfo(snapshot.node, bytes, bytes.size.toLong())
                     dtboTable = table
@@ -202,7 +210,7 @@ object AppState {
 
     /** 刷入指定镜像文件到槽位（回滚 / 打包刷入共用）；slot null 自动用当前槽。 */
     suspend fun flashImage(context: Context, image: File, slot: String? = null): Result<FlashResult> {
-        if (previewOnly) return Result.failure(IllegalStateException("只读预览模式禁止刷入分区"))
+        if (!fullAccess) return Result.failure(IllegalStateException("当前权限不支持刷入分区"))
         val appContext = context.applicationContext
         val result = withContext(Dispatchers.IO) {
             DtboFlasher.flash(
@@ -253,7 +261,7 @@ object AppState {
 
     /** 主动备份当前 dtbo 分区，附带名称与当时的改动项目。只读预览模式禁止备份。 */
     suspend fun createBackup(context: Context, name: String, changes: String): Result<com.firefly.opendtbo.device.BackupRecord> {
-        if (previewOnly) return Result.failure(IllegalStateException("只读预览模式禁止备份"))
+        if (!fullAccess) return Result.failure(IllegalStateException("当前权限不支持备份分区"))
         return withContext(Dispatchers.IO) {
             DtboBackupManager.backup(context.applicationContext, name, changes)
         }

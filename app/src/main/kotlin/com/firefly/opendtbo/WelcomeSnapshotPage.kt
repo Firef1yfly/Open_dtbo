@@ -63,6 +63,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 fun WelcomeSnapshotPage(
     onFinish: () -> Unit,
+    onFinishWithoutSnapshot: (() -> Unit)? = null,
     backdrop: LayerBackdrop,
 ) {
     val context = LocalContext.current
@@ -115,6 +116,13 @@ fun WelcomeSnapshotPage(
                 .verticalScroll(rememberScrollState())
                 .padding(start = 24.dp, end = 24.dp, top = 96.dp),
         ) {
+            if (onFinishWithoutSnapshot != null) {
+                TextButton(
+                    text = "跳过快照，仅使用临时屏幕超频",
+                    onClick = onFinishWithoutSnapshot,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                )
+            }
             Text(
                 text = "保存官方 DTBO 快照",
                 style = MiuixTheme.textStyles.title2,
@@ -139,7 +147,7 @@ fun WelcomeSnapshotPage(
                     Column {
                         Card(
                             modifier = Modifier.fillMaxWidth().then(frosted),
-                            cornerRadius = 12.dp,
+                            cornerRadius = CardDefaults.CornerRadius,
                             colors = CardDefaults.defaultColors(
                                 color = colors.surface.copy(alpha = 0.72f),
                             ),
@@ -178,7 +186,7 @@ fun WelcomeSnapshotPage(
             ) {
                 Card(
                     modifier = Modifier.fillMaxWidth().then(frosted),
-                    cornerRadius = 12.dp,
+                    cornerRadius = CardDefaults.CornerRadius,
                     colors = CardDefaults.defaultColors(
                         color = colors.surface.copy(alpha = 0.72f),
                     ),

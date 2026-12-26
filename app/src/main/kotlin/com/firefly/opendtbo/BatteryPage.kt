@@ -61,52 +61,26 @@ private fun formatVoltage(valueMv: Long): String {
  */
 @Composable
 fun BatteryPage(innerPadding: PaddingValues) {
-    var groups by remember { mutableStateOf(AppState.batteryGroups) }
     var protocol by remember { mutableStateOf(AppState.chargeProtocol) }
     var message by remember { mutableStateOf<String?>(null) }
     var editingShutdown by remember { mutableStateOf(false) }
     var editingCharge by remember { mutableStateOf<ChargeProp?>(null) }
     var editingTable by remember { mutableStateOf<ChargeProp?>(null) }
-    val scope = rememberCoroutineScope()
     val shutdown = AppState.shutdownVoltage
     val shutdownPatch = AppState.panelPatch.shutdownVoltage
     val chargeInfo = AppState.chargeInfo
     val chargePatch = AppState.panelPatch.chargeValues
 
+    // 协议是慢变量，且采集含 find 遍历：延迟到切页动画结束后再采集，避免叠加掉帧。
     LaunchedEffect(Unit) {
-        if (groups == null) groups = AppState.ensureBatteryGroups()
+        delay(400)
         if (protocol == null || protocol?.found != true) protocol = AppState.ensureChargeProtocol()
-        // 电压/电流/温度是实时量，首次快照会迅速过时。驻留本页时每 2 秒刷新一次，
-        // 避免"实时状态"显示的是进入页面那一刻的陈旧数值。
-        // 协议是慢变量，且采集含 find 遍历，不放入高频循环；插拔后重进页面即可更新。
-        while (true) {
-            delay(2000)
-            groups = AppState.ensureBatteryGroups(force = true)
-        }
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = innerPadding,
     ) {
-        // 常驻风险提示：改 dtbo 属于系统级写操作。
-        item(key = "battery_warning") {
-            Card(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                colors = CardDefaults.defaultColors(
-                    color = MiuixTheme.colorScheme.errorContainer,
-                    contentColor = MiuixTheme.colorScheme.onErrorContainer,
-                ),
-            ) {
-                Text(
-                    text = "⚠ 修改设备树中的充电电流/温度保护属于系统级写操作，错误数值可能导致充电异常、过热或无法开机。请备份原厂镜像并备好救砖手段后再操作。改动需到「DTBO 分区」页打包并刷入才生效。",
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                )
-            }
-        }
-
         if (message != null) {
             item(key = "battery_message") {
                 Text(
@@ -153,80 +127,8 @@ fun BatteryPage(innerPadding: PaddingValues) {
         }
 
         // ---- 实时状态（只读，展示用） ----
-        // 只显示真正探测到的节点，"未找到"的占位行不展示（无意义信息）。
-        val realtimeNodes = groups?.flatMap { it.nodes }
-            ?.filter { it.readOnlyValue() && it.path != null && it.value != "未找到" }
-            .orEmpty()
-        if (realtimeNodes.isNotEmpty()) {
-            item(key = "realtime_title") { SmallTitle(text = "实时状态（只读）") }
-            item(key = "realtime_card") {
-                Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    realtimeNodes.forEach { node ->
-                        BasicComponent(title = node.label, summary = node.displayValue())
-                    }
-                }
-            }
-        }
-
-        // ---- 协商功率声明值（dtbo） ----
-        val powerProps = chargeInfo?.byGroup(ChargeGroup.POWER).orEmpty()
-        if (powerProps.isNotEmpty()) {
-            item(key = "power_title") { SmallTitle(text = "协商功率声明值（dtbo）") }
-            item(key = "power_card") {
-                ChargePropCard(
-                    props = powerProps,
-                    patch = chargePatch,
-                    tablePatch = AppState.panelPatch.chargeTables,
-                    dtboMissing = chargeInfo == null,
-                    onEdit = { editingCharge = it },
-                    onEditTable = { editingTable = it },
-                )
-                Text(
-                    text = "这是与充电头协商的功率声明值（如 90W），用于系统显示档位；改它通常不会改变实际充电速度。要调速度请改下方「充电电流限制」。",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                )
-            }
-        }
-
-        // ---- 充电电流限制（dtbo，真正生效） ----
-        val currentProps = chargeInfo?.byGroup(ChargeGroup.CURRENT).orEmpty()
-        if (currentProps.isNotEmpty()) {
-            item(key = "current_title") { SmallTitle(text = "充电电流限制（dtbo，真正生效）") }
-            item(key = "current_card") {
-                ChargePropCard(
-                    props = currentProps,
-                    patch = chargePatch,
-                    tablePatch = AppState.panelPatch.chargeTables,
-                    dtboMissing = chargeInfo == null,
-                    onEdit = { editingCharge = it },
-                    onEditTable = { editingTable = it },
-                )
-                Text(
-                    text = "分流电流数组（div_max_curr / div_single_curr）决定双电芯实际充电功率，是提速的关键项；修改前请了解含义并注意散热。",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                )
-            }
-        }
-
-        // ---- 温度保护（dtbo） ----
-        val tempProps = chargeInfo?.byGroup(ChargeGroup.TEMPERATURE).orEmpty()
-        if (tempProps.isNotEmpty()) {
-            item(key = "temp_title") { SmallTitle(text = "温度保护（dtbo）") }
-            item(key = "temp_card") {
-                ChargePropCard(
-                    props = tempProps,
-                    patch = chargePatch,
-                    tablePatch = AppState.panelPatch.chargeTables,
-                    dtboMissing = chargeInfo == null,
-                    onEdit = { editingCharge = it },
-                    onEditTable = { editingTable = it },
-                )
-            }
-        }
+        item(key = "realtime_title") { SmallTitle(text = "实时状态（只读）") }
+        item(key = "realtime_card") { RealtimeStatusCard() }
 
         // ---- 关机电压（dtbo） ----
         item(key = "shutdown_voltage_title") { SmallTitle(text = "关机电压（dtbo）") }
@@ -250,7 +152,7 @@ fun BatteryPage(innerPadding: PaddingValues) {
                         )
                     }
                     Text(
-                        text = "修改后请到「DTBO 分区」页打包并刷入才生效。",
+                        text = "修改后请返回首页点击绿色状态卡（「点击管理 DTBO 分区」），在分区管理里打包并刷入才生效。",
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -264,6 +166,84 @@ fun BatteryPage(innerPadding: PaddingValues) {
                 }
             }
         }
+
+        // ---- 温度保护（dtbo） ----
+        val tempProps = chargeInfo?.byGroup(ChargeGroup.TEMPERATURE).orEmpty()
+        if (tempProps.isNotEmpty()) {
+            item(key = "temp_title") { SmallTitle(text = "温度保护（dtbo）") }
+            item(key = "temp_card") {
+                ChargePropCard(
+                    props = tempProps,
+                    patch = chargePatch,
+                    tablePatch = AppState.panelPatch.chargeTables,
+                    dtboMissing = chargeInfo == null,
+                    onEdit = { editingCharge = it },
+                    onEditTable = { editingTable = it },
+                )
+            }
+        }
+
+        // ---- 尚未验证的功率/电流配置 ----
+        item(key = "unverified_warning") {
+            Card(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                colors = CardDefaults.defaultColors(
+                    color = MiuixTheme.colorScheme.errorContainer,
+                    contentColor = MiuixTheme.colorScheme.onErrorContainer,
+                ),
+            ) {
+                Text(
+                    text = "⚠ 以下功能尚未经过验证，已暂时停用。修改充电功率与电流属于系统级写操作，错误数值可能导致充电异常、过热或无法开机；相关选项已置灰不可用。",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+        }
+
+        // ---- 协商功率声明值（dtbo，未验证，只读置灰） ----
+        val powerProps = chargeInfo?.byGroup(ChargeGroup.POWER).orEmpty()
+        if (powerProps.isNotEmpty()) {
+            item(key = "power_title") { SmallTitle(text = "协商功率声明值（dtbo）") }
+            item(key = "power_card") {
+                ChargePropCard(
+                    props = powerProps,
+                    patch = chargePatch,
+                    tablePatch = AppState.panelPatch.chargeTables,
+                    dtboMissing = true,
+                    onEdit = { editingCharge = it },
+                    onEditTable = { editingTable = it },
+                )
+                Text(
+                    text = "这是与充电头协商的功率声明值（如 90W），用于系统显示档位。",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                )
+            }
+        }
+
+        // ---- 充电电流限制（dtbo，未验证，只读置灰） ----
+        val currentProps = chargeInfo?.byGroup(ChargeGroup.CURRENT).orEmpty()
+        if (currentProps.isNotEmpty()) {
+            item(key = "current_title") { SmallTitle(text = "充电电流限制（dtbo）") }
+            item(key = "current_card") {
+                ChargePropCard(
+                    props = currentProps,
+                    patch = chargePatch,
+                    tablePatch = AppState.panelPatch.chargeTables,
+                    dtboMissing = true,
+                    onEdit = { editingCharge = it },
+                    onEditTable = { editingTable = it },
+                )
+                Text(
+                    text = "分流电流数组（div_max_curr / div_single_curr）决定双电芯实际充电功率。",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                )
+            }
+        }
     }
 
     editingCharge?.let { prop ->
@@ -274,7 +254,7 @@ fun BatteryPage(innerPadding: PaddingValues) {
                 AppState.panelPatch = AppState.panelPatch.copy(
                     chargeValues = AppState.panelPatch.chargeValues + (prop.key to value),
                 )
-                message = "${prop.label} 已设为 ${formatChargeValue(prop, value)}，请到「DTBO 分区」页打包并刷入"
+                message = "${prop.label} 已设为 ${formatChargeValue(prop, value)}，请返回首页点击绿色状态卡进入分区管理后打包刷入"
                 editingCharge = null
             },
         )
@@ -288,7 +268,7 @@ fun BatteryPage(innerPadding: PaddingValues) {
                 AppState.panelPatch = AppState.panelPatch.copy(
                     chargeTables = AppState.panelPatch.chargeTables + (prop.key to values),
                 )
-                message = "${prop.label} 已修改，请到「DTBO 分区」页打包并刷入"
+                message = "${prop.label} 已修改，请返回首页点击绿色状态卡进入分区管理后打包刷入"
                 editingTable = null
             },
         )
@@ -301,10 +281,47 @@ fun BatteryPage(innerPadding: PaddingValues) {
             onDismiss = { editingShutdown = false },
             onConfirm = { value ->
                 AppState.panelPatch = AppState.panelPatch.copy(shutdownVoltage = value)
-                message = "关机电压已设为 ${formatVoltage(value)}，请到「DTBO 分区」页打包并刷入"
+                message = "关机电压已设为 ${formatVoltage(value)}，请返回首页点击绿色状态卡进入分区管理后打包刷入"
                 editingShutdown = false
             },
         )
+    }
+}
+
+/**
+ * 实时状态卡片：把 2 秒轮询与重组范围限制在这一个 composable 内，
+ * 避免电压/电流刷新时把整个电池页（含大量 DTBO 属性行）一起重组。
+ * 首次采集延迟到切页动画结束后，减少切页瞬间的 su 进程开销。
+ */
+@Composable
+private fun RealtimeStatusCard() {
+    var groups by remember { mutableStateOf(AppState.batteryGroups) }
+    LaunchedEffect(Unit) {
+        delay(400)
+        if (groups == null) groups = AppState.ensureBatteryGroups()
+        // 电压/电流/温度是实时量，驻留本页时每 2 秒刷新一次。
+        while (true) {
+            delay(2000)
+            groups = AppState.ensureBatteryGroups(force = true)
+        }
+    }
+    // 只显示真正探测到的节点，"未找到"的占位行不展示（无意义信息）。
+    val realtimeNodes = groups?.flatMap { it.nodes }
+        ?.filter { it.readOnlyValue() && it.path != null && it.value != "未找到" }
+        .orEmpty()
+    Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+        if (realtimeNodes.isEmpty()) {
+            Text(
+                text = "正在读取实时状态…",
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+        } else {
+            realtimeNodes.forEach { node ->
+                BasicComponent(title = node.label, summary = node.displayValue())
+            }
+        }
     }
 }
 

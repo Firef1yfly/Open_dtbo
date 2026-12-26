@@ -10,6 +10,8 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.OpenDtbo">
+        <!-- 允许在系统性能分析中查看主线程 trace，便于定位滚动掉帧。 -->
+        <profileable android:shell="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

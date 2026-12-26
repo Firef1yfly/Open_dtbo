@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.firefly.opendtbo.device.DeviceInfoCollector
 import com.firefly.opendtbo.effect.BgEffectBackground
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.blur
@@ -68,19 +69,27 @@ import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 
+/** 欢迎流程结束后的访问级别。 */
+enum class AccessLevel {
+    /** 完整模式：持久化 Root，DTBO 分区修改/刷入与临时屏幕超频均可用。 */
+    FULL,
+    /** 临时超频模式：临时 Root，仅允许临时屏幕超频，其余写操作禁用。 */
+    TEMP_OC,
+    /** 只读预览模式：无可用 Root，仅查看。 */
+    READ_ONLY,
+}
+
 /**
  * First-run welcome flow. A colorful flowing-light background stays behind every
  * step. Steps:
  *  0) app icon + name and a "欢迎" button,
  *  1) disclaimer + user agreement with per-text verification codes and a
  *     two-stage code entry dialog,
- *  2) intentionally blank (reserved for future setup).
- *
- * The whole flow is displayed on each app launch for now; the caller decides
- * when it is considered done (later: only after install / version upgrade).
+ *  2) startup self-check, where temporary root can enter the temporary OC mode,
+ *  3) official DTBO snapshot (skipped in temporary OC mode).
  */
 @Composable
-fun WelcomePage(onFinished: (previewOnly: Boolean) -> Unit) {
+fun WelcomePage(onFinished: (AccessLevel) -> Unit) {
     var step by remember { mutableStateOf(0) }
 
     val backdrop = rememberLayerBackdrop()
@@ -106,10 +115,15 @@ fun WelcomePage(onFinished: (previewOnly: Boolean) -> Unit) {
                 )
                 2 -> WelcomePlaceholder(
                     onNext = { step = 3 },
-                    onPreview = { onFinished(true) },
+                    onTempOc = { onFinished(AccessLevel.TEMP_OC) },
+                    onPreview = { onFinished(AccessLevel.READ_ONLY) },
                     backdrop = backdrop,
                 )
-                else -> WelcomeSnapshotPage(onFinish = { onFinished(false) }, backdrop = backdrop)
+                else -> WelcomeSnapshotPage(
+                    onFinish = { onFinished(AccessLevel.FULL) },
+                    onFinishWithoutSnapshot = { onFinished(AccessLevel.TEMP_OC) },
+                    backdrop = backdrop,
+                )
             }
         }
     }
@@ -375,6 +389,7 @@ private fun VerificationDialog(
 @Composable
 private fun WelcomePlaceholder(
     onNext: () -> Unit,
+    onTempOc: () -> Unit,
     onPreview: () -> Unit,
     backdrop: LayerBackdrop,
 ) {
@@ -415,7 +430,7 @@ private fun WelcomePlaceholder(
             if (items.isEmpty()) {
                 Card(
                     modifier = Modifier.fillMaxWidth().then(frosted),
-                    cornerRadius = 12.dp,
+                    cornerRadius = CardDefaults.CornerRadius,
                     colors = CardDefaults.defaultColors(color = colors.surface.copy(alpha = 0.72f)),
                 ) {
                     Text(
@@ -450,7 +465,7 @@ private fun WelcomePlaceholder(
                         ) {
                             Card(
                                 modifier = Modifier.fillMaxWidth().then(frosted),
-                                cornerRadius = 12.dp,
+                                cornerRadius = CardDefaults.CornerRadius,
                                 colors = CardDefaults.defaultColors(
                                     color = colors.surface.copy(alpha = 0.72f),
                                 ),
@@ -478,16 +493,32 @@ private fun WelcomePlaceholder(
                 }
             )
         }
-        // 自检存在错误时，允许以只读模式进入应用，仅查看不使用修改功能。
+        // 临时 Root 允许进入「仅临时超频」模式；无 Root 时仅能只读预览。
         AnimatedVisibility(visible = result?.hasError == true) {
-            TextButton(
-                text = "仅预览（只读模式）",
-                onClick = onPreview,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .padding(bottom = 16.dp),
-            )
+            Column(modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 16.dp)) {
+                var tempOcAvailable by remember { mutableStateOf(false) }
+                LaunchedEffect(result) {
+                    tempOcAvailable = withContext(Dispatchers.IO) {
+                        DeviceInfoCollector.isRootAvailable() &&
+                            !SelfCheckRunner.isPersistentRoot()
+                    }
+                }
+                if (tempOcAvailable) {
+                    Button(
+                        onClick = onTempOc,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                    ) {
+                        Text(text = "仅使用临时屏幕超频")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                TextButton(
+                    text = "仅预览（只读模式）",
+                    onClick = onPreview,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }
