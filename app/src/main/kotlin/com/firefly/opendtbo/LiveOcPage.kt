@@ -54,16 +54,66 @@ fun LiveOcPage(innerPadding: PaddingValues) {
     var showConfirm by remember { mutableStateOf(false) }
     var slowCheck by remember { mutableStateOf(false) }
 
-    fun refreshStatus(entry: LiveOcCatalog.Entry?) {
-        currentHz = LiveOcController.currentRefreshHz(context)
-        if (entry == null) return
-        val loaded = LiveOcController.isLoaded(entry.moduleName)
-        state = if (loaded) OcState.Active else OcState.Ready
-        message = if (loaded) {
-            "模块已加载，临时超频生效中（重启后失效）"
-        } else {
-            "已匹配适配，可以临时启用"
+    /**
+     * 清理残留状态：卸载已驻留模块、恢复残留设置。
+     * 刻意不重启 HWC —— 杀 HWC 会连带触发用户态重启，绝不能发生在 insmod 之前。
+     */
+    fun cleanupResidual(
+        entry: LiveOcCatalog.Entry,
+        previousValues: List<String>? = null,
+    ): Result<Unit> = runCatching {
+        if (AppState.accessLevel == AccessLevel.READ_ONLY) return@runCatching
+        if (LiveOcController.isLoaded(entry.moduleName)) {
+            LiveOcController.unload(entry.moduleName).onFailure { throw it }
         }
+        if (previousValues != null) {
+            LiveOcController.restoreSettings(entry.settings, previousValues).onFailure { throw it }
+        } else if (LiveOcController.hasResidualSettings(entry.settings)) {
+            LiveOcController.restoreSettings(entry.settings).onFailure { throw it }
+        }
+    }
+
+    fun refreshStatus(entry: LiveOcCatalog.Entry?) {
+        if (entry == null) return
+        // 只读预览模式无 root，跳过 su 探测
+        if (AppState.accessLevel == AccessLevel.READ_ONLY) {
+            currentHz = LiveOcController.currentRefreshHz(context)
+            state = OcState.Ready
+            message = "已匹配适配，可以临时启用"
+            return
+        }
+        currentHz = LiveOcController.currentRefreshHz(context)
+        val loaded = LiveOcController.isLoaded(entry.moduleName)
+        if (loaded) {
+            // 用户态重启后 MIUI 可能重置刷新率设置，模块仍在时自动补齐，不重启 HWC。
+            val values = LiveOcController.readSettingsValues(entry.settings)
+            val targetReached = entry.settings.isNotEmpty() &&
+                entry.settings.indices.all { i ->
+                    LiveOcController.isResidualValue(values[i], entry.settings[i].value)
+                }
+            if (!targetReached) {
+                LiveOcController.applySettings(entry.settings)
+            }
+            state = OcState.Active
+            // 用户态重启会清空内核 dmesg ring buffer，verifyLog 可能已不可见；
+            // 以实时刷新率是否达到目标值作为首要判定（与 com.hm.fps 口径一致）。
+            val targetFps = entry.targetFps?.toFloat()
+            val effective = (targetFps != null && currentHz != null && currentHz!! >= targetFps - 5f) ||
+                (entry.verifyLog != null && LiveOcController.hasVerifyLog(entry.verifyLog))
+            message = if (effective) {
+                "模块已加载，临时超频生效中（重启手机后失效）"
+            } else {
+                "模块已加载，等待显示层重新枚举"
+            }
+            return
+        }
+        if (LiveOcController.hasResidualSettings(entry.settings)) {
+            LiveOcController.restoreSettings(entry.settings)
+            message = "已清理上次残留的刷新率设置，可以临时启用"
+        } else {
+            message = "已匹配适配，可以临时启用"
+        }
+        state = OcState.Ready
     }
 
     fun loadCatalog() {
@@ -113,36 +163,48 @@ fun LiveOcPage(innerPadding: PaddingValues) {
     fun enable(entry: LiveOcCatalog.Entry) {
         scope.launch {
             busy = true
-            message = "正在下载并校验模块…"
+            message = "正在准备临时超频模块…"
+            var savedValues: List<String>? = null
             val result = withContext(Dispatchers.IO) {
                 runCatching {
+                    // 先记录启用前的设置原值，失败时精确还原（不误删原厂键）。
+                    savedValues = LiveOcController.readSettingsValues(entry.settings)
+                    cleanupResidual(entry, savedValues).getOrThrow()
+                    message = "正在下载并校验模块…"
                     val ko = LiveOcCatalog.downloadKo(context.cacheDir, entry).getOrThrow()
                     val remote = LiveOcController.stageKo(ko, entry.moduleName).getOrThrow()
                     message = "正在加载模块…"
                     LiveOcController.load(remote, entry.insmodParams).getOrThrow()
+                    LiveOcController.cleanStage(remote)
                     if (entry.settings.isNotEmpty()) {
                         message = "正在应用刷新率设置…"
                         LiveOcController.applySettings(entry.settings).getOrThrow()
                     }
+                    // 重启 HWC 会连带触发用户态重启（约 30 秒），必须放在 insmod 与设置之后。
+                    // 用户态重启后 MIUI 可能重置设置，因此重启完成后再补一次。
                     if (!entry.restartHwc.isNullOrBlank()) {
-                        message = "正在重启显示合成服务…"
+                        message = "正在重启显示服务，系统界面将短暂重启…"
                         LiveOcController.restartHwc(entry.restartHwc).getOrThrow()
+                        delay(2500)
+                        if (entry.settings.isNotEmpty()) {
+                            LiveOcController.applySettings(entry.settings, repeats = 3).getOrThrow()
+                        }
                     }
-                    // 等待模式重新枚举后读取实时刷新率。
                     delay(1500)
-                    LiveOcController.cleanStage(remote)
                 }
             }
             busy = false
             result.fold(
                 onSuccess = {
                     state = OcState.Active
-                    message = "临时超频已启用，重启后自动失效"
+                    message = "临时超频已启用，重启手机后自动失效"
                     currentHz = LiveOcController.currentRefreshHz(context)
                 },
                 onFailure = {
+                    // 中途失败时回滚已加载模块与已写入设置，避免留下半状态导致闪屏。
+                    withContext(Dispatchers.IO) { cleanupResidual(entry, savedValues) }
                     state = OcState.Ready
-                    message = "启用失败：${it.message ?: "未知错误"}"
+                    message = "启用失败，已恢复原设置：${it.message ?: "未知错误"}"
                     currentHz = LiveOcController.currentRefreshHz(context)
                 },
             )
@@ -155,12 +217,21 @@ fun LiveOcPage(innerPadding: PaddingValues) {
             message = "正在关闭临时超频…"
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    LiveOcController.unload(entry.moduleName).getOrThrow()
-                    LiveOcController.restoreSettings(entry.settings).getOrThrow()
-                    if (!entry.restartHwc.isNullOrBlank()) {
-                        LiveOcController.restartHwc(entry.restartHwc)
+                    val previousValues = LiveOcController.readSettingsValues(entry.settings)
+                    val wasLoaded = LiveOcController.isLoaded(entry.moduleName)
+                    if (wasLoaded) {
+                        LiveOcController.unload(entry.moduleName).getOrThrow()
                     }
-                    delay(1000)
+                    // 还原到启用前原值，避免误删原厂 miui_refresh_rate=120 / is_smart_fps=1。
+                    LiveOcController.restoreSettings(entry.settings, previousValues).getOrThrow()
+                    if (!entry.restartHwc.isNullOrBlank()) {
+                        message = "正在重启显示服务，系统界面将短暂重启…"
+                        LiveOcController.restartHwc(entry.restartHwc).getOrThrow()
+                        delay(2500)
+                        LiveOcController.restoreSettings(entry.settings, previousValues).getOrThrow()
+                    } else {
+                        delay(1000)
+                    }
                 }
             }
             busy = false
@@ -300,7 +371,7 @@ fun LiveOcPage(innerPadding: PaddingValues) {
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     Text(
-                        text = "启用时会自动热重启显示服务，屏幕可能短暂闪烁或黑屏数秒；请避免在通话或重要操作中启用。",
+                        text = "启用时会加载内核模块并触发一次系统界面重启（约 30 秒），期间屏幕会闪烁或黑屏；请避免在通话或重要操作中启用。",
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.error,
                         modifier = Modifier.padding(bottom = 10.dp),
@@ -375,7 +446,7 @@ fun LiveOcPage(innerPadding: PaddingValues) {
         WindowDialog(
             show = true,
             title = "启用临时屏幕超频",
-            summary = "将从适配仓库下载并校验 ${entry.moduleName}.ko，通过 root 临时加载并调整刷新率设置，并自动热重启显示服务（屏幕可能短暂闪烁或黑屏数秒）。不写入分区、不安装 KSU 模块，重启后自动失效。内核模块属于系统级操作，存在显示异常风险，请确认继续。",
+            summary = "将从适配仓库下载并校验 ${entry.moduleName}.ko，通过 root 临时加载并调整刷新率设置，随后触发一次系统界面重启（约 30 秒，屏幕会闪烁或黑屏）。不写入分区、不安装 KSU 模块，重启手机后自动失效。内核模块属于系统级操作，存在显示异常风险，请确认继续。",
             onDismissRequest = { showConfirm = false },
         ) {
             Row(horizontalArrangement = Arrangement.SpaceBetween) {

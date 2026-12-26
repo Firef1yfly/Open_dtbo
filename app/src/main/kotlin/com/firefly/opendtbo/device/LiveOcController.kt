@@ -18,6 +18,8 @@ object LiveOcController {
     private const val TAG = "[drmko]"
     private val SAFE_TOKEN = Regex("^[A-Za-z0-9_./=:-]+$")
     private val SAFE_SETTING = Regex("^[A-Za-z0-9_.-]+$")
+    private val SAFE_LOG_MARKER = Regex("^[A-Za-z0-9_./=:-]+( [A-Za-z0-9_./=:-]+)*$")
+    private val INDEXED_VALUE = Regex("^(\\d+):(.*)$")
 
     /** KO 是否已在内核中驻留（按 moduleName 判定）。 */
     fun isLoaded(moduleName: String): Boolean {
@@ -26,10 +28,11 @@ object LiveOcController {
         return out.trim() == "0"
     }
 
-    /** 检查内核日志里是否出现模块加载成功标记。 */
+    /** 检查内核日志里是否出现模块加载成功标记（允许空格分隔的词组）。 */
     fun hasVerifyLog(marker: String): Boolean {
-        if (marker.isBlank() || !SAFE_TOKEN.matches(marker)) return false
-        val out = DeviceInfoCollector.su("dmesg", "|", "grep", "-q", "'$marker'; echo $?")
+        val trimmed = marker.trim()
+        if (trimmed.isEmpty() || !SAFE_LOG_MARKER.matches(trimmed)) return false
+        val out = DeviceInfoCollector.su("dmesg", "|", "grep", "-q", "'$trimmed'; echo $?")
         return out.trim() == "0"
     }
 
@@ -106,13 +109,65 @@ object LiveOcController {
         else Result.failure(IllegalStateException("应用刷新率设置失败（exit $code）"))
     }
 
-    /** 恢复厂商刷新率设置到启用前的原值。 */
-    fun restoreSettings(settings: List<LiveOcCatalog.Setting>): Result<Unit> {
-        if (settings.isEmpty()) return Result.success(Unit)
+    /** 判断当前值是否等于超频目标值（即启用态残留）。 */
+    internal fun isResidualValue(current: String, target: String): Boolean {
+        val c = current.trim()
+        val t = target.trim()
+        return c.isNotEmpty() && !c.equals("null", ignoreCase = true) && c == t
+    }
+
+    /** 按 settings 列表顺序读取当前值；缺失或 null 返回空字符串。 */
+    fun readSettingsValues(settings: List<LiveOcCatalog.Setting>): List<String> {
+        if (settings.isEmpty()) return emptyList()
         val commands = settings.map {
             require(it.namespace in setOf("system", "secure", "global")) { "设置命名空间不合法" }
             require(SAFE_SETTING.matches(it.key)) { "设置键名不合法" }
-            "settings delete ${it.namespace} ${it.key}"
+            "settings get ${it.namespace} ${it.key}"
+        }
+        val script = commands.mapIndexed { index, cmd ->
+            "echo \"$index:\$($cmd)\""
+        }.joinToString("; ")
+        val out = DeviceInfoCollector.su(script)
+        val indexed = mutableMapOf<Int, String>()
+        out.lineSequence().forEach { line ->
+            val m = INDEXED_VALUE.matchEntire(line.trim()) ?: return@forEach
+            val idx = m.groupValues[1].toIntOrNull() ?: return@forEach
+            indexed[idx] = m.groupValues[2].trim()
+        }
+        return settings.indices.map { idx ->
+            indexed[idx]?.takeIf { !it.equals("null", ignoreCase = true) } ?: ""
+        }
+    }
+
+    /** 检测厂商刷新率设置是否仍处于超频目标值（即 KO 已卸载但设置残留）。 */
+    fun hasResidualSettings(settings: List<LiveOcCatalog.Setting>): Boolean {
+        if (settings.isEmpty()) return false
+        val values = readSettingsValues(settings)
+        return settings.indices.any { i ->
+            isResidualValue(values[i], settings[i].value)
+        }
+    }
+
+    /**
+     * 恢复厂商刷新率设置。
+     * @param previousValues 启用前读到的原值；为 null 时直接删除全部键。
+     */
+    fun restoreSettings(
+        settings: List<LiveOcCatalog.Setting>,
+        previousValues: List<String>? = null,
+    ): Result<Unit> {
+        if (settings.isEmpty()) return Result.success(Unit)
+        val commands = settings.mapIndexed { index, it ->
+            require(it.namespace in setOf("system", "secure", "global")) { "设置命名空间不合法" }
+            require(SAFE_SETTING.matches(it.key)) { "设置键名不合法" }
+            val previous = previousValues?.getOrNull(index)?.trim().orEmpty()
+            when {
+                previous.isEmpty() || previous.equals("null", ignoreCase = true) ->
+                    "settings delete ${it.namespace} ${it.key}"
+                SAFE_SETTING.matches(previous) ->
+                    "settings put ${it.namespace} ${it.key} $previous"
+                else -> "settings delete ${it.namespace} ${it.key}"
+            }
         }
         val code = DeviceInfoCollector.suExitCode(commands.joinToString("; "))
         return if (code == 0) Result.success(Unit)

@@ -79,4 +79,14 @@ class LiveOcCatalogTest {
             LiveOcCatalog.sha256Hex(ByteArray(0)),
         )
     }
+
+    @Test
+    fun residualValueMatchesOnlyTargetEnableValues() {
+        assertTrue(LiveOcController.isResidualValue("135", "135"))
+        assertTrue(LiveOcController.isResidualValue("0", "0"))
+        assertFalse(LiveOcController.isResidualValue("120", "135"))
+        assertFalse(LiveOcController.isResidualValue("1", "0"))
+        assertFalse(LiveOcController.isResidualValue("null", "135"))
+        assertFalse(LiveOcController.isResidualValue("", "135"))
+    }
 }
