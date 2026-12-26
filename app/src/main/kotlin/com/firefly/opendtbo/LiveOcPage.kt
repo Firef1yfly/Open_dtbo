@@ -44,6 +44,7 @@ import com.firefly.opendtbo.device.LiveOcController
 @Composable
 fun LiveOcPage(
     innerPadding: PaddingValues,
+    selectedKoId: String? = null,
     onOpenKoSelector: (LiveOcCatalog.Match?) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -53,7 +54,7 @@ fun LiveOcPage(
     var match by remember { mutableStateOf<LiveOcCatalog.Match?>(null) }
     var catalogUpdatedAt by remember { mutableStateOf<String?>(null) }
     var selectedEntry by remember { mutableStateOf<LiveOcCatalog.Entry?>(null) }
-    var selectedEntryId by remember { mutableStateOf<String?>(null) }
+    val selectedEntryId = selectedKoId
     var message by remember { mutableStateOf("正在检查适配…") }
     var busy by remember { mutableStateOf(false) }
     var currentHz by remember { mutableStateOf<Float?>(null) }

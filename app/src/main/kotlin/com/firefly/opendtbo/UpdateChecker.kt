@@ -33,8 +33,17 @@ object UpdateChecker {
     private const val PREFS_NAME = "miuix_demo_prefs"
     private const val KEY_IGNORED_VERSION = "ignored_update_version"
 
-    /** 开发版 tag 后缀，与稳定版版本号前三位相同。 */
+    /** 开发版 tag 后缀前缀，与稳定版版本号前三位相同；后可跟序号如 -dev1。 */
     const val DEV_SUFFIX = "-dev"
+
+    /** 开发版 tag 后缀：-dev 或 -dev<数字>（如 v2.19-dev1）。 */
+    private val DEV_TAG_SUFFIX = Regex("(?i)-dev(\\d+)?$")
+
+    /** 从版本/tag 中提取开发版序号（-dev=0、-dev1=1；稳定版返回 null）。 */
+    fun devBuildNumber(version: String): Int? {
+        val m = DEV_TAG_SUFFIX.find(version.trim()) ?: return null
+        return m.groupValues[1].ifEmpty { "0" }.toIntOrNull() ?: 0
+    }
 
     /** Result of a single check. */
     data class UpdateInfo(
@@ -54,19 +63,26 @@ object UpdateChecker {
             }
         }
 
-    /** 版本是否属于开发版：带 -dev 后缀或版本名含 -dev。 */
+    /** 版本是否属于开发版：-dev 或 -dev<数字>。 */
     fun isDevVersion(version: String): Boolean =
-        version.trim().endsWith(DEV_SUFFIX, ignoreCase = true)
+        DEV_TAG_SUFFIX.containsMatchIn(version.trim())
 
-    /** 从 tag 解析版本名与渠道；非法 tag 返回 null。 */
+    /** 从 tag 解析版本名（数字段）与渠道；非法 tag 返回 null。 */
     fun parseTag(tag: String): Pair<String, UpdateChannel>? {
         val raw = tag.trim().removePrefix("v")
         if (raw.isEmpty() || !raw.first().isDigit()) return null
-        // 只保留数字点分段 + 可选 -dev 尾巴，避免异常 tag 干扰比较
+        // 只保留数字点分段 + 可选 -dev/-devN 尾巴，避免异常 tag 干扰比较
         val dev = isDevVersion(raw)
-        val numeric = raw.removeSuffix(DEV_SUFFIX)
+        val numeric = DEV_TAG_SUFFIX.replace(raw, "")
         if (!numeric.matches(Regex("\\d+(\\.\\d+)*"))) return null
         return numeric to if (dev) UpdateChannel.DEV else UpdateChannel.STABLE
+    }
+
+    /** 开发版展示名：保留 -devN 序号，纯 -dev 归一为 -dev。 */
+    fun displayVersion(tag: String): String {
+        val parsed = parseTag(tag) ?: return tag.trim().removePrefix("v")
+        val num = devBuildNumber(tag) ?: return parsed.first + DEV_SUFFIX
+        return parsed.first + DEV_SUFFIX + if (num == 0) "" else num.toString()
     }
 
     /** 按渠道匹配发布条目：稳定版只看稳定版，开发版只看开发版。 */
@@ -92,8 +108,10 @@ object UpdateChecker {
                     if (name == "entry") inEntry = true
                     if (inEntry && name == "id" && version == null) {
                         val text = parser.nextText().trim()
-                        text.substringAfterLast('/').let { parseTag(it) }?.let { (v, ch) ->
-                            if (ch == channel) version = v + ch.tagSuffix
+                        text.substringAfterLast('/').let { tag ->
+                            parseTag(tag)?.let { (v, ch) ->
+                                if (ch == channel) version = displayVersion(tag)
+                            }
                         }
                     }
                     if (inEntry && name == "link" && link == null) {
@@ -141,7 +159,7 @@ object UpdateChecker {
         val htmlUrl = regex(raw, "\"html_url\"\\s*:\\s*\"([^\"]+)\"")
         val apkUrl = regex(raw, "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.apk)\"")
         return UpdateInfo(
-            version = parsed.first + parsed.second.tagSuffix,
+            version = displayVersion(tag),
             notes = body?.takeIf { it.isNotBlank() } ?: "暂无更新说明",
             releaseUrl = htmlUrl ?: RELEASE_PAGE,
             downloadUrl = apkUrl,
@@ -199,11 +217,18 @@ object UpdateChecker {
             val bv = b.getOrElse(i) { 0 }
             if (av != bv) return av > bv
         }
-        return isDevVersion(candidate) && !isDevVersion(current)
+        val ca = devBuildNumber(candidate)
+        val cb = devBuildNumber(current)
+        return when {
+            ca != null && cb == null -> true
+            ca == null && cb != null -> false
+            ca != null && cb != null -> ca > cb
+            else -> false
+        }
     }
 
     private fun parse(version: String): List<Int> =
-        version.trim().removePrefix("v").removeSuffix(DEV_SUFFIX)
+        DEV_TAG_SUFFIX.replace(version.trim().removePrefix("v"), "")
             .split('.').mapNotNull { it.toIntOrNull() }
 
     /**

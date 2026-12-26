@@ -151,18 +151,25 @@ class LiveOcCatalogTest {
     @Test
     fun updateChannelParsingAndVersionComparison() {
         assertEquals("2.19" to AppSettings.UpdateChannel.DEV, UpdateChecker.parseTag("v2.19-dev"))
+        assertEquals("2.19" to AppSettings.UpdateChannel.DEV, UpdateChecker.parseTag("v2.19-dev1"))
         assertEquals("2.19" to AppSettings.UpdateChannel.STABLE, UpdateChecker.parseTag("v2.19"))
         assertNull(UpdateChecker.parseTag("vFOO"))
         assertEquals(AppSettings.UpdateChannel.STABLE, AppSettings.UpdateChannel.fromStored(null))
         assertEquals(AppSettings.UpdateChannel.DEV, AppSettings.UpdateChannel.fromStored("DEV"))
+        assertEquals(0, UpdateChecker.devBuildNumber("2.19-dev"))
+        assertEquals(1, UpdateChecker.devBuildNumber("2.19-dev1"))
+        assertEquals("2.19-dev1", UpdateChecker.displayVersion("v2.19-dev1"))
+        assertEquals("2.19-dev", UpdateChecker.displayVersion("v2.19-dev"))
 
         assertTrue(UpdateChecker.isNewer("2.19-dev", "2.19", AppSettings.UpdateChannel.DEV))
         assertFalse(UpdateChecker.isNewer("2.19-dev", "2.19", AppSettings.UpdateChannel.STABLE))
-        assertTrue(UpdateChecker.isNewer("2.20-dev", "2.19-dev", AppSettings.UpdateChannel.DEV))
-        assertFalse(UpdateChecker.isNewer("2.20", "2.19-dev", AppSettings.UpdateChannel.DEV))
-        assertTrue(UpdateChecker.matchesChannel("2.19-dev", AppSettings.UpdateChannel.DEV))
+        assertTrue(UpdateChecker.isNewer("2.19-dev1", "2.19-dev", AppSettings.UpdateChannel.DEV))
+        assertFalse(UpdateChecker.isNewer("2.19-dev", "2.19-dev1", AppSettings.UpdateChannel.DEV))
+        assertTrue(UpdateChecker.isNewer("2.20-dev", "2.19-dev1", AppSettings.UpdateChannel.DEV))
+        assertFalse(UpdateChecker.isNewer("2.20", "2.19-dev1", AppSettings.UpdateChannel.DEV))
+        assertTrue(UpdateChecker.matchesChannel("2.19-dev1", AppSettings.UpdateChannel.DEV))
         assertFalse(UpdateChecker.matchesChannel("2.19", AppSettings.UpdateChannel.DEV))
-        assertFalse(UpdateChecker.matchesChannel("2.19-dev", AppSettings.UpdateChannel.STABLE))
+        assertFalse(UpdateChecker.matchesChannel("2.19-dev1", AppSettings.UpdateChannel.STABLE))
     }
 
     @Test

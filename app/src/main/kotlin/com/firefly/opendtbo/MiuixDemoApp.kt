@@ -319,6 +319,7 @@ fun MiuixDemoApp() {
                             liveOcMatch = m
                             navController.push(Route.LiveOcKoSelector)
                         },
+                        selectedKoId = selectedKoId,
                         onShowAbout = { navController.push(Route.About) },
                         isDark = isDark,
                         themeMode = themeMode,
@@ -609,6 +610,7 @@ private fun MainScreen(
     onOpenUnpack: () -> Unit,
     onOpenPack: () -> Unit,
     onOpenLiveOcKoSelector: (com.firefly.opendtbo.device.LiveOcCatalog.Match?) -> Unit,
+    selectedKoId: String?,
     onShowAbout: () -> Unit,
     isDark: Boolean,
     themeMode: AppThemeMode,
@@ -751,6 +753,7 @@ private fun MainScreen(
                         Page.Battery -> BatteryPage(innerPadding = innerPadding)
                         Page.LiveOc -> LiveOcPage(
                             innerPadding = innerPadding,
+                            selectedKoId = selectedKoId,
                             onOpenKoSelector = onOpenLiveOcKoSelector,
                         )
                         Page.Settings -> SettingsPage(
