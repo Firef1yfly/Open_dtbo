@@ -250,6 +250,38 @@ class LiveOcProfileTest {
     }
 
     @Test
+    fun prePostSettingsSplitAndPostWinsOnDuplicateKey() {
+        val profile = LiveOcProfile.parse(
+            """{"settings":[
+                {"namespace":"system","key":"peak_refresh_rate","value":"135","phase":"pre"},
+                {"namespace":"system","key":"min_refresh_rate","value":"135","phase":"pre"},
+                {"namespace":"global","key":"user_preferred_refresh_rate","value":"135","phase":"pre"},
+                {"namespace":"secure","key":"user_refresh_rate","value":"120","phase":"pre"},
+                {"namespace":"secure","key":"miui_refresh_rate","value":"135","phase":"post"},
+                {"namespace":"secure","key":"user_refresh_rate","value":"135","phase":"post"},
+                {"namespace":"system","key":"is_smart_fps","value":"0","phase":"post"}
+            ]}""",
+        )
+        assertEquals(
+            listOf("peak_refresh_rate", "min_refresh_rate", "user_preferred_refresh_rate", "user_refresh_rate"),
+            profile.preSettings().map { it.key },
+        )
+        assertEquals("120", profile.preSettings().first { it.key == "user_refresh_rate" }.value)
+        assertEquals(
+            listOf("miui_refresh_rate", "user_refresh_rate", "is_smart_fps"),
+            profile.postSettings().map { it.key },
+        )
+        assertEquals("135", profile.postSettings().first { it.key == "user_refresh_rate" }.value)
+        val entry = LiveOcCatalog.Entry(
+            id = "e", name = "n", device = "onyx", kernelRelease = "6.6",
+            moduleName = "oc136b", koPath = "ko/onyx/oc136b.ko", sha256 = "00",
+            settings = listOf(LiveOcCatalog.Setting("secure", "miui_refresh_rate", "135")),
+        )
+        // allSettings 取 post 值（135），不能把 pre 的 120 当最终目标。
+        assertEquals("135", profile.allSettings(entry).first { it.key == "user_refresh_rate" }.value)
+    }
+
+    @Test
     fun verifyProfileBytesChecksShaCaseInsensitivelyAndSize() {
         val bytes = "hello profile".toByteArray()
         val sha = LiveOcCatalog.sha256Hex(bytes)

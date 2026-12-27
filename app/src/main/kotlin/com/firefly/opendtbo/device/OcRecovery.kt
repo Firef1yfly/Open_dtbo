@@ -218,7 +218,6 @@ internal interface OcEnableActions {
     fun triggerSourceModeSet()
     fun applySettings(settings: List<LiveOcCatalog.Setting>)
     fun restartHwcAndReapply()
-    fun diagnoseVerification(baselineErrors: Int, notes: List<String>): Boolean
     fun rollbackFailedEnable(baselineValues: List<String>?): OcRecoveryReport
     fun reviewRollback(baselineValues: List<String>?): OcRecovery.OcRollbackReview
     fun buildDiagnosticDump(remote: String): String
@@ -236,9 +235,9 @@ internal data class OcEnableOutcome(
 
 /**
  * 启用链驱动的纯编排：与 LiveOcPage.enable 的 action 序列同构，供离线单测验证
- * 改写前无 settings 写入、失败保留现场与回滚复核；真实 UI 仍调用各自 LiveOcController 方法。
- * 依据（2026-12-27）：启用链已裁剪为已验证成功配方形态——读基线 → 下载校验 → insmod →
- * 触发改写 → 写 settings → 重启 HWC（脚本内 sleep 8 + 补写）→ 验收；失败保留现场并回滚。
+ * 改写前无 post 设置写入、失败保留现场与回滚复核；真实 UI 仍调用各自 LiveOcController 方法。
+ * 依据（2026-12-27）：成功配方形态——读基线 → 下载校验 → pre 设置 → insmod → 触发改写 →
+ * 立即重启 HWC；post 设置与 1035 i32 0 在重启解锁后由 refreshStatus 完成；链内失败保留现场并回滚。
  */
 internal object OcEnableDriver {
     internal fun run(
@@ -253,12 +252,12 @@ internal object OcEnableDriver {
             actions.failedModeErrorCount()
             val ko = actions.downloadKo()
             stagedRemote = actions.stageKo(ko)
+            // 成功配方：pre 设置（policy 项）在 insmod 之前写入；post 设置留到重启解锁后由 refreshStatus 写。
+            val preSettings = LiveOcSettingPhases.pre(entry, null)
+            if (preSettings.isNotEmpty()) actions.applySettings(preSettings)
             actions.load(stagedRemote, entry.insmodParams)
             actions.triggerSourceModeSet()
-            if (entry.settings.isNotEmpty()) actions.applySettings(settingsOf(entry))
             if (!entry.restartHwc.isNullOrBlank()) actions.restartHwcAndReapply()
-            val diagOk = actions.diagnoseVerification(0, emptyList())
-            if (!diagOk) throw IllegalStateException("验收未通过")
             return OcEnableOutcome(
                 succeeded = true,
                 failureReason = null,

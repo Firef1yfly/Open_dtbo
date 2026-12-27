@@ -115,7 +115,7 @@ class LiveOcControllerTest {
         assertEquals("service call SurfaceFlinger 1035 i32 0", LiveOcController.buildRollbackSourceModeSetScript())
         assertEquals(
             LiveOcController.buildTriggerSourceModeSetScript(),
-            "service call SurfaceFlinger 1035 i32 2; sleep 1; service call SurfaceFlinger 1035 i32 0",
+            "service call SurfaceFlinger 1035 i32 2; sleep 1; service call SurfaceFlinger 1035 i32 0; sleep 2",
         )
     }
 

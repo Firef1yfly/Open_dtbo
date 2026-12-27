@@ -42,6 +42,7 @@ import com.firefly.opendtbo.device.DeviceInfoCollector
 import com.firefly.opendtbo.device.LiveOcCatalog
 import com.firefly.opendtbo.device.LiveOcController
 import com.firefly.opendtbo.device.LiveOcProfile
+import com.firefly.opendtbo.device.LiveOcSettingPhases
 import com.firefly.opendtbo.device.LiveOcRestore
 import com.firefly.opendtbo.device.OcRecovery
 import com.firefly.opendtbo.device.OcRecoveryActions
@@ -138,14 +139,16 @@ fun LiveOcPage(
         currentHz = LiveOcController.currentRefreshHz(context)
         val loaded = LiveOcController.isLoaded(effectiveModule)
         if (loaded) {
-            // 用户态重启后 MIUI 可能重置刷新率设置，模块仍在时自动补齐，不重启 HWC。
+            // 成功配方 post 步骤（重启解锁后）：先 1035 i32 0 显式选 135 档，再一次性写入设置。
+            // 仅在设置未达目标时执行；不重启 HWC，也不写入 pre 的 secure user_refresh_rate=120。
             val values = LiveOcController.readSettingsValues(effectiveSettings)
             val targetReached = effectiveSettings.isNotEmpty() &&
                 effectiveSettings.indices.all { i ->
                     LiveOcController.isResidualValue(values[i], effectiveSettings[i].value)
                 }
             if (!targetReached) {
-                LiveOcController.applySettings(effectiveSettings)
+                LiveOcController.selectMode0()
+                LiveOcController.applySettings(effectiveSettings, repeats = 1)
             }
             state = OcState.Active
             val targetFps = effectiveTargetFps?.toFloat()
@@ -280,6 +283,10 @@ fun LiveOcPage(
             fun stage(text: String) {
                 message = text
             }
+            // 成功配方 pre/post 拆分：优先档位文件 phase（v3.0 档位文件 pre 含 secure user=120），
+            // 无档位文件时按 post 键（miui_refresh_rate / user_refresh_rate / is_smart_fps）兜底。
+            val enableProfile = LiveOcProfile.loadCached(context.cacheDir, entry.profile)
+            val preSettings = LiveOcSettingPhases.pre(entry, enableProfile)
             stage("正在准备临时超频模块…")
             var savedValues: List<String>? = null
             var stagedRemote: String? = null
@@ -289,30 +296,24 @@ fun LiveOcPage(
                     savedValues = LiveOcController.readSettingsValues(entry.settings)
                     LiveOcController.saveBaseline(context, entry.settings, savedValues)
                     cleanupResidual(entry, savedValues).getOrThrow()
-                    val baselineErrors = LiveOcController.failedModeErrorCount()
                     stage("正在下载并校验模块…")
                     val ko = LiveOcCatalog.downloadKo(context.cacheDir, entry).getOrThrow()
                     val remote = LiveOcController.stageKo(ko, entry.moduleName, entry.sha256).getOrThrow()
                     stagedRemote = remote
+                    // 成功配方：pre 设置在 insmod 之前写入（policy 项，不切换当前刷新率）。
+                    stage("正在应用启用前设置…")
+                    if (preSettings.isNotEmpty()) {
+                        LiveOcController.applySettings(preSettings, repeats = 1).getOrThrow()
+                    }
                     stage("正在加载模块…")
                     LiveOcController.load(remote, entry.insmodParams).getOrThrow()
                     stage("正在触发显示模式切换…")
                     LiveOcController.triggerSourceModeSet().getOrThrow()
-                    if (entry.settings.isNotEmpty()) {
-                        stage("正在应用刷新率设置…")
-                        // 成功配方只写一次 settings；repeats 默认 5 是旧防抖逻辑（多写 24 条 + 多等 4s）。
-                        LiveOcController.applySettings(entry.settings, repeats = 1).getOrThrow()
-                    }
-                    // 改写完成后重启 HWC，使其重新枚举含目标 vid 的 DRM 模式列表。
-                    // 用户态重启可能杀死 App 进程，等待与补写设置放在独立 root shell 内。
+                    // 成功配方：触发完成后立即杀显示服务（中间不写设置、不等日志）。
                     if (!entry.restartHwc.isNullOrBlank()) {
                         stage("正在重启显示服务，系统界面将短暂重启；重启窗口内 App 可能退出，重开后自动刷新状态")
-                        LiveOcController.restartHwcAndReapply(entry).getOrThrow()
+                        LiveOcController.restartHwc(entry.restartHwc).getOrThrow()
                     }
-                    // 裁冗余：root 脚本内部杀 HWC 后已 sleep 8s 等显示栈重枚举，
-                    // App 侧不再补 delay；验收直接读实时状态。
-                    val diagnostic = LiveOcController.diagnoseVerification(entry, baselineErrors, emptyList())
-                    require(diagnostic.passed) { diagnostic.formatReport() }
                 }
             }
             busy = false
@@ -320,7 +321,7 @@ fun LiveOcPage(
             result.fold(
                 onSuccess = {
                     state = OcState.Active
-                    message = "临时超频已启用，重启手机后自动失效"
+                    message = "显示服务已重启，系统恢复后重新打开本应用完成刷新率设置"
                     currentHz = LiveOcController.currentRefreshHz(context)
                 },
                 onFailure = {

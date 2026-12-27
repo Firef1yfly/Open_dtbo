@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** 启用链次序离线断言：改写前无 settings 写入、失败保留现场与回滚复核。 */
+/** 启用链次序离线断言：pre 设置在 insmod 前、post 设置不在链内写、失败保留现场与回滚复核。 */
 class OcEnableDriverTest {
 
     private val entry = LiveOcCatalog.Entry(
@@ -19,13 +19,19 @@ class OcEnableDriverTest {
         sha256 = "1702244363ee1ea852e2482fb51e0ec9debe2006b648538d3041caaf273a995b",
         insmodParams = "inject=1 lp_guard=1",
         targetFps = 135,
-        settings = listOf(LiveOcCatalog.Setting("secure", "miui_refresh_rate", "135")),
+        settings = listOf(
+            LiveOcCatalog.Setting("secure", "miui_refresh_rate", "135"),
+            LiveOcCatalog.Setting("secure", "user_refresh_rate", "135"),
+            LiveOcCatalog.Setting("system", "is_smart_fps", "0"),
+            LiveOcCatalog.Setting("system", "peak_refresh_rate", "135"),
+            LiveOcCatalog.Setting("system", "min_refresh_rate", "135"),
+            LiveOcCatalog.Setting("global", "user_preferred_refresh_rate", "135"),
+        ),
         restartHwc = "vendor.qti.hardware.display.composer-service",
         verifyLog = "OC136 IN-PLACE REWRITE",
     )
 
     private class FakeEnableActions(
-        private val verificationPassed: Boolean = true,
         private val stageKoFails: Boolean = false,
     ) : OcEnableActions {
         val calls = mutableListOf<String>()
@@ -52,12 +58,10 @@ class OcEnableDriverTest {
             if (stageKoFails) throw IllegalStateException("insmod 失败")
         }
         override fun triggerSourceModeSet() { calls += "triggerSourceModeSet" }
-        override fun applySettings(settings: List<LiveOcCatalog.Setting>) { calls += "settings put" }
-        override fun restartHwcAndReapply() { calls += "restartHwcAndReapply" }
-        override fun diagnoseVerification(baselineErrors: Int, notes: List<String>): Boolean {
-            calls += "diagnoseVerification"
-            return verificationPassed
+        override fun applySettings(settings: List<LiveOcCatalog.Setting>) {
+            calls += "settings put:" + settings.joinToString(",") { it.key }
         }
+        override fun restartHwcAndReapply() { calls += "restartHwcAndReapply" }
         override fun rollbackFailedEnable(baselineValues: List<String>?): OcRecoveryReport {
             calls += "rollbackFailedEnable"
             return OcRecoveryReport(listOf(OcRecoveryStepResult(OcRecoveryStep.RESTORE_SETTINGS, true)))
@@ -76,29 +80,25 @@ class OcEnableDriverTest {
     }
 
     @Test
-    fun noSettingsPutBeforeInsmodAndTrigger() {
-        // 依据：改写前只允许 settings get 读基线，禁止任何 settings put。
+    fun preSettingsBeforeInsmodAndNoPostSettingsInChain() {
+        // 成功配方：pre（policy 项）在 insmod 前写入；post（miui/user/is_smart_fps）留到重启解锁后
+        // 由 refreshStatus 写入，链内不得出现。
         val actions = FakeEnableActions()
         val outcome = OcEnableDriver.run(entry, actions)
         assertTrue(outcome.succeeded)
-        val firstPut = actions.calls.indexOf("settings put")
-        assertTrue(firstPut > actions.calls.indexOf("load:"), actions.calls.toString())
-        assertTrue(firstPut > actions.calls.indexOf("triggerSourceModeSet"), actions.calls.toString())
-        assertTrue(firstPut < actions.calls.indexOf("restartHwcAndReapply"), actions.calls.toString())
+        val settingsPut = actions.calls.first { it.startsWith("settings put:") }
+        assertTrue(actions.calls.indexOf(settingsPut) < actions.calls.indexOf("load:/data/local/tmp/oc136b.ko inject=1 lp_guard=1"),
+            actions.calls.toString())
+        assertTrue(actions.calls.indexOf(settingsPut) < actions.calls.indexOf("triggerSourceModeSet"), actions.calls.toString())
+        assertTrue(actions.calls.indexOf("triggerSourceModeSet") < actions.calls.indexOf("restartHwcAndReapply"), actions.calls.toString())
         assertEquals(1, actions.calls.count { it == "settings get" })
-        assertEquals(1, actions.calls.count { it == "settings put" })
-    }
-
-    @Test
-    fun failurePreservesStagedKoGeneratesDumpAndReviews() {
-        // 依据：验收不通过时保留现场 + 诊断 + 回滚复核。
-        val actions = FakeEnableActions(verificationPassed = false)
-        val outcome = OcEnableDriver.run(entry, actions)
-        assertFalse(outcome.succeeded)
-        assertEquals("/data/local/tmp/oc136b.ko", outcome.stagedRemote)
-        assertEquals("dump for /data/local/tmp/oc136b.ko", outcome.diagnosticDump)
-        assertTrue(actions.calls.contains("rollbackFailedEnable"))
-        assertTrue(actions.calls.contains("reviewRollback"))
+        // 链内只允许 pre 三项 policy 设置。
+        assertTrue(settingsPut.contains("peak_refresh_rate"), settingsPut)
+        assertTrue(settingsPut.contains("min_refresh_rate"), settingsPut)
+        assertTrue(settingsPut.contains("user_preferred_refresh_rate"), settingsPut)
+        assertFalse(settingsPut.contains("miui_refresh_rate"), "post 设置不得在链内写：$settingsPut")
+        assertFalse(settingsPut.contains("user_refresh_rate"), "post 设置不得在链内写：$settingsPut")
+        assertFalse(settingsPut.contains("is_smart_fps"), "post 设置不得在链内写：$settingsPut")
     }
 
     @Test
@@ -106,7 +106,9 @@ class OcEnableDriverTest {
         val actions = FakeEnableActions(stageKoFails = true)
         val outcome = OcEnableDriver.run(entry, actions)
         assertFalse(outcome.succeeded)
+        assertEquals("/data/local/tmp/oc136b.ko", outcome.stagedRemote)
         assertTrue(outcome.failureReason!!.contains("推送模块失败"), outcome.failureReason)
+        assertEquals("dump for /data/local/tmp/oc136b.ko", outcome.diagnosticDump)
         assertTrue(actions.calls.contains("rollbackFailedEnable"))
         assertTrue(actions.calls.contains("reviewRollback"))
     }

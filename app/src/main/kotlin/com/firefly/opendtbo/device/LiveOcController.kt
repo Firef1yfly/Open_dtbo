@@ -396,13 +396,20 @@ object LiveOcController {
      */
     internal fun buildTriggerSourceModeSetScript(): String =
         "service call SurfaceFlinger 1035 i32 2; sleep 1; " +
-            "service call SurfaceFlinger 1035 i32 0"
+            "service call SurfaceFlinger 1035 i32 0; sleep 2"
 
     /** 触发一次真实的 120Hz modeset 以激活 OC136 kprobe。 */
     fun triggerSourceModeSet(): Result<Unit> {
         val code = DeviceInfoCollector.suExitCode(buildTriggerSourceModeSetScript())
         return if (code == 0) Result.success(Unit)
         else Result.failure(IllegalStateException("触发显示模式切换失败（exit $code）"))
+    }
+
+    /** 重启后显式选择 mode 0（135Hz 档）：成功配方 post 步骤，只调用一次。 */
+    fun selectMode0(): Result<Unit> {
+        val code = DeviceInfoCollector.suExitCode("service call SurfaceFlinger 1035 i32 0")
+        return if (code == 0) Result.success(Unit)
+        else Result.failure(IllegalStateException("选择显示模式失败（exit $code）"))
     }
 
     /**

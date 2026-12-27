@@ -104,13 +104,30 @@ data class LiveOcProfile(
     fun effectiveInsmodParams(entry: LiveOcCatalog.Entry): String =
         insmodParams ?: entry.insmodParams
 
-    /** profile 的 settings 优先；profile 未声明 settings 时回退清单条目 settings。 */
+    /**
+     * profile 的 settings 优先；profile 未声明 settings 时回退清单条目 settings。
+     * 同一键在 pre/post 重复声明时取靠后的（post）值作为最终目标
+     * ——旧实现 distinctBy 取首个，会把 pre 的 secure user_refresh_rate=120 当作最终目标，
+     * 重启后 refreshStatus 反而写回 120（成功配方 post 为 135）。
+     */
     fun allSettings(entry: LiveOcCatalog.Entry): List<LiveOcCatalog.Setting> {
         val fromProfile = settings
             .map { LiveOcCatalog.Setting(it.namespace, it.key, it.value) }
-            .distinctBy { "${it.namespace}/${it.key}" }
+            .associateBy { "${it.namespace}/${it.key}" }
+            .values
+            .toList()
         return if (fromProfile.isNotEmpty()) fromProfile else entry.settings
     }
+
+    /** 成功配方拆分：档位文件 phase=pre 的设置（policy 项，不切换当前刷新率）。 */
+    fun preSettings(): List<LiveOcCatalog.Setting> =
+        settings.filter { it.phase == "pre" }
+            .map { LiveOcCatalog.Setting(it.namespace, it.key, it.value) }
+
+    /** 成功配方拆分：档位文件 phase=post 的设置（重启解锁后写入）。 */
+    fun postSettings(): List<LiveOcCatalog.Setting> =
+        settings.filter { it.phase == "post" }
+            .map { LiveOcCatalog.Setting(it.namespace, it.key, it.value) }
 
     fun displayTitle(entry: LiveOcCatalog.Entry): String =
         title.takeIf { it.isNotBlank() }
@@ -223,5 +240,27 @@ data class LiveOcProfile(
                 parse(bytes.toString(Charsets.UTF_8))
             }.getOrNull()
         }
+    }
+}
+
+/** 成功配方 pre/post 拆分：优先档位文件 phase，无档位文件时按 post 键兜底。 */
+internal object LiveOcSettingPhases {
+    private val POST_KEYS = setOf(
+        "secure/miui_refresh_rate",
+        "secure/user_refresh_rate",
+        "system/is_smart_fps",
+    )
+
+    fun isPost(setting: LiveOcCatalog.Setting): Boolean =
+        "${setting.namespace}/${setting.key}" in POST_KEYS
+
+    fun pre(entry: LiveOcCatalog.Entry, profile: LiveOcProfile?): List<LiveOcCatalog.Setting> {
+        val fromProfile = profile?.preSettings().orEmpty()
+        return fromProfile.ifEmpty { entry.settings.filter { !isPost(it) } }
+    }
+
+    fun post(entry: LiveOcCatalog.Entry, profile: LiveOcProfile?): List<LiveOcCatalog.Setting> {
+        val fromProfile = profile?.postSettings().orEmpty()
+        return fromProfile.ifEmpty { entry.settings.filter { isPost(it) } }
     }
 }
