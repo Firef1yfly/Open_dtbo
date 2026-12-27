@@ -31,6 +31,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -43,13 +44,8 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 import com.firefly.opendtbo.device.DeviceInfoCollector
 import com.firefly.opendtbo.device.LiveOcCatalog
 import com.firefly.opendtbo.device.LiveOcController
-import com.firefly.opendtbo.device.LiveOcFlowLogParser
-import com.firefly.opendtbo.device.LiveOcFlowRunner
-import com.firefly.opendtbo.device.LiveOcFlowScript
 import com.firefly.opendtbo.device.LiveOcProfile
 import com.firefly.opendtbo.device.LiveOcRestore
-import com.firefly.opendtbo.device.FlowProgress
-import com.firefly.opendtbo.device.FlowTerminalStatus
 import com.firefly.opendtbo.device.OcRecovery
 import com.firefly.opendtbo.device.OcRecoveryActions
 import com.firefly.opendtbo.device.OcRecoveryReport
@@ -74,19 +70,6 @@ fun LiveOcPage(
     var message by remember { mutableStateOf("正在检查适配…") }
     var busy by remember { mutableStateOf(false) }
     var currentHz by remember { mutableStateOf<Float?>(null) }
-    var displayModeCacheMissing by remember { mutableStateOf(false) }
-    var showConfirm by remember { mutableStateOf(false) }
-    var slowCheck by remember { mutableStateOf(false) }
-    var diagnosticDump by remember { mutableStateOf<String?>(null) }
-    var selfHealPermissionDenied by remember { mutableStateOf(false) }
-    // 档位描述文件流程状态：进程被杀后重开 App 从 Prefs + 日志断点续读。
-    var flowState by remember { mutableStateOf<LiveOcFlowRunner.State?>(null) }
-    var flowProgress by remember { mutableStateOf(FlowProgress()) }
-    var flowLog by remember { mutableStateOf("") }
-    var flowRunning by remember { mutableStateOf(false) }
-    var flowProfile by remember { mutableStateOf<LiveOcProfile?>(null) }
-    var showRestoreConfirm by remember { mutableStateOf(false) }
-    var showRebootConfirm by remember { mutableStateOf(false) }
     val requestNotificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -95,7 +78,6 @@ fun LiveOcPage(
             selectedEntry?.takeIf { LiveOcController.isLoaded(it.moduleName) }
                 ?.let { LiveOcSelfHealService.start(context, it) }
         } else {
-            selfHealPermissionDenied = true
             message = "${LiveOcController.SELF_HEAL_PERMISSION_WARNING}（可授予通知权限后重新启用以恢复自愈）"
         }
     }
@@ -160,10 +142,6 @@ fun LiveOcPage(
 
     fun refreshStatus(entry: LiveOcCatalog.Entry?) {
         if (entry == null) return
-        if (entry.profile != null && flowRunning) {
-            message = "档位描述文件流程进行中，请查看上方进度与日志…"
-            return
-        }
         val cachedProfile = if (entry.profile != null) {
             LiveOcProfile.loadCached(context.cacheDir, entry.profile)
         } else {
@@ -193,15 +171,12 @@ fun LiveOcPage(
             }
             state = OcState.Active
             val targetFps = effectiveTargetFps?.toFloat()
-            displayModeCacheMissing = targetFps != null &&
-                !LiveOcController.hasTargetDisplayMode(targetFps.toInt())
             // 用户态重启会清空内核 dmesg ring buffer，verifyLog 可能已不可见；
             // 以实时刷新率是否达到目标值作为首要判定（与 com.hm.fps 口径一致）。
             val effective = targetFps != null && currentHz != null && currentHz!! >= targetFps - 5f
             val rewritten = entry.verifyLog != null && LiveOcController.hasVerifyLog(entry.verifyLog)
             message = when {
                 effective -> "模块已加载，临时超频生效中（重启手机后失效）"
-                displayModeCacheMissing -> "模块已加载，系统显示模式缓存已回退，可点击「刷新率未生效？点击恢复」"
                 rewritten -> "模块已加载并完成模式改写，当前刷新率尚未生效，可尝试重新应用设置"
                 else -> "模块已加载，等待显示层重新枚举"
             }
@@ -220,11 +195,6 @@ fun LiveOcPage(
         scope.launch {
             state = OcState.Loading
             message = "正在检查适配…"
-            slowCheck = false
-            val slowHint = launch {
-                delay(LIVE_OC_SLOW_CHECK_MILLIS)
-                if (state == OcState.Loading) slowCheck = true
-            }
             val result = withContext(Dispatchers.IO) {
                 LiveOcCatalog.load(context.cacheDir).mapCatching { catalog ->
                     val info = AppState.ensureDeviceInfo(BuildConfig.VERSION_NAME)
@@ -240,8 +210,6 @@ fun LiveOcPage(
                     }
                 }
             }
-            slowHint.cancel()
-            slowCheck = false
             result.fold(
                 onSuccess = { m ->
                     match = m
@@ -265,153 +233,12 @@ fun LiveOcPage(
         }
     }
 
-    /** 档位描述文件流程终态落到页面状态：成功置 Active，失败/中止置 Error 并给出建议。 */
-    fun applyFlowTerminal(progress: FlowProgress) {
-        flowRunning = false
-        when (progress.terminal) {
-            FlowTerminalStatus.SUCCESS -> {
-                state = OcState.Active
-                message = "档位描述文件流程已通过验收，临时超频生效（重启手机后失效）"
-                currentHz = LiveOcController.currentRefreshHz(context)
-            }
-            FlowTerminalStatus.FAILED, FlowTerminalStatus.ABORTED -> {
-                state = OcState.Error
-                val reason = progress.abortReason ?: progress.terminalReason ?: "未知原因"
-                val kind = if (progress.terminal == FlowTerminalStatus.ABORTED) "已硬中止" else "失败"
-                message = "档位描述文件流程$kind：$reason\n" +
-                    "建议：先在系统设置切回 120Hz，再点击「恢复原厂」卸载模块并还原设置，然后按提示重启设备。"
-            }
-            null -> Unit
-        }
-    }
-
-    /** 带 profile 的条目启用：下载校验 profile → 准备 KO/基线 → 生成并后台启动 root 脚本。 */
-    fun startProfileFlow(entry: LiveOcCatalog.Entry, profileRef: LiveOcCatalog.ProfileRef) {
-        scope.launch {
-            busy = true
-            message = "正在下载并校验档位描述文件…"
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val profile = LiveOcProfile.load(context.cacheDir, profileRef).getOrThrow()
-                    val moduleName = profile.effectiveModuleName(entry)
-                    val settings = profile.allSettings(entry)
-                    // 结束自愈服务，避免与描述文件流程中的 HWC 重启互相干扰。
-                    LiveOcSelfHealService.stop(context)
-                    if (LiveOcController.isLoaded(moduleName)) {
-                        LiveOcController.unload(moduleName).getOrThrow()
-                    }
-                    if (settings.isNotEmpty() && LiveOcController.hasResidualSettings(settings)) {
-                        LiveOcController.restoreSettings(settings)
-                    }
-                    // 先记录启用前设置基线，恢复原厂时据此还原。
-                    val baseline = LiveOcController.readSettingsValues(settings)
-                    LiveOcController.saveBaseline(context, settings, baseline)
-                    val ko = LiveOcCatalog.downloadKo(context.cacheDir, entry).getOrThrow()
-                    val remote = LiveOcController.stageKo(ko, moduleName, entry.sha256).getOrThrow()
-                    // 分段执行：kill HWC 会触发用户态软重启并杀死 root 侧脚本（含本 App 进程），
-                    // 单脚本跨软重启的顺序执行假设不成立。含 killProcess 的 profile 拆成
-                    // pre（到 kill 为止）+ post（软重启完成后由 App 检测并启动）两段脚本。
-                    val hasKill = profile.steps.any { it.op == "killProcess" }
-                    val script = if (hasKill) {
-                        LiveOcFlowScript.generate(entry, profile, remote, LiveOcFlowScript.SEGMENT_PRE)
-                    } else {
-                        LiveOcFlowScript.generate(entry, profile, remote)
-                    }
-                    LiveOcFlowRunner.stageScript(context, script).getOrThrow()
-                    val prePids = if (hasKill) LiveOcFlowRunner.snapshotWatchPids() else ""
-                    val savedState = LiveOcFlowRunner.State(
-                        active = true,
-                        entryId = entry.id,
-                        profileId = profile.id,
-                        title = profile.displayTitle(entry),
-                        totalSteps = profile.steps.size,
-                        startedAt = System.currentTimeMillis(),
-                        moduleName = moduleName,
-                        phase = if (hasKill) LiveOcFlowScript.SEGMENT_PRE else LiveOcFlowScript.SEGMENT_FULL,
-                        prePids = prePids,
-                    )
-                    // 先持久化「流程进行中」再启动脚本：启动瞬间 App 被杀也能续读日志。
-                    LiveOcFlowRunner.saveState(context, savedState)
-                    val launch = LiveOcFlowRunner.launchDetached()
-                    if (launch.isFailure) {
-                        LiveOcFlowRunner.saveState(context, savedState.copy(active = false))
-                        throw launch.exceptionOrNull() ?: IllegalStateException("启动流程脚本失败")
-                    }
-                    savedState to profile
-                }
-            }
-            busy = false
-            result.fold(
-                onSuccess = { (savedState, loadedProfile) ->
-                    flowState = savedState
-                    flowProfile = loadedProfile
-                    flowProgress = FlowProgress(totalSteps = savedState.totalSteps)
-                    flowLog = ""
-                    flowRunning = true
-                    state = OcState.Ready
-                    message = "档位描述文件流程已启动，正在执行…"
-                },
-                onFailure = { error ->
-                    flowRunning = false
-                    state = OcState.Ready
-                    message = "启动档位描述文件流程失败：${error.message ?: "未知错误"}"
-                },
-            )
-        }
-    }
-
-    /**
-     * pre 段完成且用户态软重启已发生时，启动 post 段脚本（追加日志、不清 stayon）。
-     * 重启未完成时不做任何事，由轮询循环在重启完成后调用本函数。
-     */
-    fun maybeLaunchPost(state: LiveOcFlowRunner.State) {
-        if (state.postLaunched || state.phase != LiveOcFlowRunner.PHASE_PRE_DONE) return
-        if (!LiveOcFlowRunner.userSpaceRestarted(state.prePids)) return
-        scope.launch {
-            val entry = match?.entry ?: return@launch
-            val profile = LiveOcProfile.loadCached(context.cacheDir, entry.profile) ?: flowProfile
-            if (profile == null) {
-                message = "无法继续流程：档位描述文件缓存丢失，请点「恢复原厂」后重试"
-                return@launch
-            }
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val remote = LiveOcController.stagePath(profile.effectiveModuleName(entry))
-                    val script = LiveOcFlowScript.generate(entry, profile, remote, LiveOcFlowScript.SEGMENT_POST)
-                    LiveOcFlowRunner.stageScript(context, script).getOrThrow()
-                    val advanced = state.copy(phase = LiveOcFlowScript.SEGMENT_POST, postLaunched = true)
-                    LiveOcFlowRunner.saveState(context, advanced)
-                    flowState = advanced
-                    val launch = LiveOcFlowRunner.launchDetached(appendLog = true)
-                    if (launch.isFailure) {
-                        val rolled = advanced.copy(phase = LiveOcFlowRunner.PHASE_PRE_DONE, postLaunched = false)
-                        LiveOcFlowRunner.saveState(context, rolled)
-                        flowState = rolled
-                        throw launch.exceptionOrNull() ?: IllegalStateException("启动 post 段脚本失败")
-                    }
-                    android.util.Log.d("OpenDtbo", "post 段脚本已启动")
-                }
-            }
-            result.onFailure { message = "启动 post 段流程失败：${it.message ?: "未知错误"}" }
-        }
-    }
-
-    /** 流程失败/中止/脚本死亡时兜底清理 stayon（脚本死亡时其自身收尾清理不会执行）。 */
-    fun cleanupStayOn() {
-        scope.launch {
-            withContext(Dispatchers.IO) {
-                DeviceInfoCollector.su("svc", "power", "stayon", "false")
-                DeviceInfoCollector.su("settings", "delete", "global", "stay_on_while_plugged_in")
-            }
-        }
-    }
-
     /** 按 profile.restore 恢复原厂：rmmod + 还原 settings 基线 + 必要时重启。 */
     fun restoreFromProfile(entry: LiveOcCatalog.Entry) {
         scope.launch {
             busy = true
             message = "正在恢复原厂（卸载模块并还原设置）…"
-            val profile = LiveOcProfile.loadCached(context.cacheDir, entry.profile) ?: flowProfile
+            val profile = LiveOcProfile.loadCached(context.cacheDir, entry.profile)
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val restore = profile?.restore ?: LiveOcRestore()
@@ -436,18 +263,12 @@ fun LiveOcPage(
                     }
                     LiveOcController.clearBaseline(context)
                     LiveOcSelfHealService.stop(context)
-                    LiveOcFlowRunner.clearState(context)
                     failures to restore.rebootRequired
                 }
             }
             busy = false
             result.fold(
                 onSuccess = { (failures, rebootRequired) ->
-                    flowRunning = false
-                    flowState = null
-                    flowProgress = FlowProgress()
-                    flowLog = ""
-                    flowProfile = null
                     if (failures.isNotEmpty()) {
                         state = OcState.Error
                         message = "恢复原厂部分步骤失败：\n${failures.joinToString("\n")}\n建议立即重启设备"
@@ -472,29 +293,10 @@ fun LiveOcPage(
         }
     }
 
-    fun rebootNow() {
-        scope.launch {
-            busy = true
-            message = "正在重启设备…"
-            val result = withContext(Dispatchers.IO) { LiveOcController.rebootDevice() }
-            busy = false
-            result.onFailure {
-                state = OcState.Error
-                message = "重启失败：${it.message ?: "未知错误"}，请手动重启设备"
-            }
-        }
-    }
-
     fun enable(entry: LiveOcCatalog.Entry) {
-        val profileRef = entry.profile
-        if (profileRef != null) {
-            startProfileFlow(entry, profileRef)
-            return
-        }
         scope.launch {
             busy = true
             val permissionOk = selfHealPermissionGranted()
-            selfHealPermissionDenied = !permissionOk
             /** 依据：M-1 权限被拒时每个进行中阶段都如实提示自愈服务未启动。 */
             fun stage(text: String) {
                 message = text + if (permissionOk) "" else "\n${LiveOcController.SELF_HEAL_PERMISSION_WARNING}"
@@ -532,6 +334,10 @@ fun LiveOcPage(
                     // 依据：insmod 成功后不立即 cleanStage，失败路径必须保留现场文件供手动复现。
                     // 必须在重启 HWC（触发用户态重启、可能杀死 App 进程）之前启动前台服务：
                     // 用户态重启后由服务中的 ACTION_SCREEN_ON 接收器恢复 DisplayModeRecord 缓存。
+                    // 先刷自愈冷却再启动服务：否则启用窗口内若发生熄屏/点亮，自愈链（1.5s 延迟后
+                    // 查冷却）与 enable 自己的 restartHwcAndReapply 抢同一把 HWC flock，
+                    // 锁忙跳过杀 HWC → DRM 模式未重枚举 → 验收失败（2026-12-27 真机实测）。
+                    LiveOcController.armSelfHealCooldown(context = context)
                     if (permissionOk) {
                         // 依据：M-1 权限被拒时不阻断启用，但已通过弹窗/进行中消息明确告知自愈缺席。
                         LiveOcSelfHealService.start(context, entry)
@@ -573,7 +379,6 @@ fun LiveOcPage(
             result.fold(
                 onSuccess = {
                     state = OcState.Active
-                    diagnosticDump = null
                     message = "临时超频已启用，重启手机后自动失效" +
                         if (permissionOk) "" else "\n${LiveOcController.SELF_HEAL_PERMISSION_WARNING}"
                     currentHz = LiveOcController.currentRefreshHz(context)
@@ -589,9 +394,6 @@ fun LiveOcPage(
                         OcRecovery.reviewRollback(entry, savedValues)
                     }
                     val remote = stagedRemote ?: LiveOcController.stagePath(entry.moduleName)
-                    // 依据：一键诊断汇总内核/root/lsmod/dmesg/现场文件/settings，供用户复制反馈。
-                    val dump = LiveOcController.buildDiagnosticDump(entry, remote)
-                    diagnosticDump = dump
                     // 依据：S-1/M-3 仅回滚全成功且复核通过才可置 Ready；
                     // 有任一失败时置 Error 并明确要求人工处理/重启，沿用现有 OcState 枚举。
                     state = if (rollback.allSucceeded && review.passed) OcState.Ready else OcState.Error
@@ -639,7 +441,6 @@ fun LiveOcPage(
                     reboot = true,
                 )
                 if (report.allSucceeded) {
-                    diagnosticDump = null
                     Result.success(Unit)
                 } else {
                     Result.failure(IllegalStateException(
@@ -656,83 +457,6 @@ fun LiveOcPage(
         }
     }
 
-    // 进程被杀/用户态重启后重开 App：从 Prefs 恢复「流程进行中」并立刻续读日志。
-    LaunchedEffect(Unit) {
-        val saved = withContext(Dispatchers.IO) { LiveOcFlowRunner.loadState(context) }
-        if (saved != null) {
-            flowState = saved
-            flowProgress = FlowProgress(totalSteps = saved.totalSteps)
-            val log = withContext(Dispatchers.IO) { LiveOcFlowRunner.readLog() }
-            val progress = LiveOcFlowLogParser.parse(log, saved.totalSteps)
-            flowLog = log
-            flowProgress = progress
-            if (progress.terminal != null) {
-                flowRunning = false
-                if (saved.active) {
-                    LiveOcFlowRunner.saveState(context, saved.copy(active = false))
-                }
-                applyFlowTerminal(progress)
-            } else if (saved.active) {
-                flowRunning = true
-                // App 可能死于 pre_done 等待窗口：日志已有 PRE_DONE 但 phase 还停在 pre，重新推导。
-                var effective = saved
-                if (saved.phase == LiveOcFlowScript.SEGMENT_PRE && progress.preDone) {
-                    effective = saved.copy(phase = LiveOcFlowRunner.PHASE_PRE_DONE)
-                    flowState = effective
-                    LiveOcFlowRunner.saveState(context, effective)
-                }
-                if (effective.phase == LiveOcFlowRunner.PHASE_PRE_DONE && !effective.postLaunched) {
-                    maybeLaunchPost(effective)
-                }
-            }
-        }
-    }
-
-    // 流程进行中轮询 root 侧日志，实时展示步骤/解锁提示/验收结果；终态写回 Prefs。
-    LaunchedEffect(flowRunning, flowState?.startedAt) {
-        if (!flowRunning) return@LaunchedEffect
-        val saved = flowState ?: return@LaunchedEffect
-        while (true) {
-            val log = withContext(Dispatchers.IO) { LiveOcFlowRunner.readLog() }
-            val progress = LiveOcFlowLogParser.parse(log, saved.totalSteps)
-            flowLog = log
-            flowProgress = progress
-            if (progress.terminal != null) {
-                LiveOcFlowRunner.saveState(context, saved.copy(active = false))
-                if (progress.terminal != FlowTerminalStatus.SUCCESS) cleanupStayOn()
-                applyFlowTerminal(progress)
-                break
-            }
-            // 阶段推进：pre 段完成(PRE_DONE) → 检测用户态软重启完成 → 启动 post 段脚本。
-            var current = flowState ?: break
-            if (current.phase == LiveOcFlowScript.SEGMENT_PRE && progress.preDone) {
-                current = current.copy(phase = LiveOcFlowRunner.PHASE_PRE_DONE)
-                flowState = current
-                LiveOcFlowRunner.saveState(context, current)
-            }
-            if (current.phase == LiveOcFlowRunner.PHASE_PRE_DONE && !current.postLaunched) {
-                maybeLaunchPost(current)
-            }
-            // 脚本死亡检测：pre_done 等待窗口脚本退出属设计；其余阶段「无终态 + 进程消失」＝死亡。
-            if (current.phase != LiveOcFlowRunner.PHASE_PRE_DONE && log.isNotEmpty()) {
-                val alive = withContext(Dispatchers.IO) { LiveOcFlowRunner.isScriptAlive() }
-                if (!alive) {
-                    LiveOcFlowRunner.saveState(context, current.copy(active = false))
-                    cleanupStayOn()
-                    flowRunning = false
-                    applyFlowTerminal(
-                        progress.copy(
-                            terminal = FlowTerminalStatus.FAILED,
-                            terminalReason = "流程脚本进程异常退出（phase=${current.phase}），后续步骤未执行",
-                        ),
-                    )
-                    break
-                }
-            }
-            delay(1000)
-        }
-    }
-
     LaunchedEffect(Unit) { loadCatalog() }
 
     // 二级页选中版本后回传：按内核 release 精确匹配判定是否支持，而非按条目 ID。
@@ -741,7 +465,6 @@ fun LiveOcPage(
         val m = match ?: return@LaunchedEffect
         val chosen = m.candidates.firstOrNull { it.id == selectedEntryId } ?: m.entry
         selectedEntry = chosen
-        showConfirm = false
         val currentKernel = AppState.deviceInfo?.kernelVersion?.trim()
         if (chosen != null && currentKernel != null &&
             chosen.kernelRelease.trim() == currentKernel
@@ -777,59 +500,16 @@ fun LiveOcPage(
                 onClick = { onOpenKoSelector(match) },
             )
         }
-        if (flowState != null &&
-            (flowState!!.active || flowRunning || flowState!!.entryId == entry?.id)
-        ) {
-            item(key = "oc_flow") {
-                val fs = flowState
-                if (fs != null) {
-                    LiveOcFlowSection(
-                        flowState = fs,
-                        progress = flowProgress,
-                        log = flowLog,
-                        running = flowRunning,
-                        onRestore = if (!readOnly && !busy && !flowRunning && entry != null) {
-                            { showRestoreConfirm = true }
-                        } else {
-                            null
-                        },
-                        onReboot = if (!readOnly && !busy) {
-                            { showRebootConfirm = true }
-                        } else {
-                            null
-                        },
-                    )
-                }
-            }
-        }
         if (state == OcState.Loading) {
             item(key = "oc_wait_hint") {
                 Card(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     colors = CardDefaults.defaultColors(),
                 ) {
-                    Column {
-                        Text(
-                            text = "正在检查适配，请耐心等待…",
-                            style = MiuixTheme.textStyles.body2,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                        )
-                        if (slowCheck) {
-                            Text(
-                                text = "首次连接适配仓库或网络较慢时可能需要更久，请保持网络畅通；若长时间无响应，可稍后点击下方「重新检查适配」。",
-                                style = MiuixTheme.textStyles.footnote1,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
-                            )
-                        } else {
-                            Text(
-                                text = "正在读取设备与内核信息并比对适配清单。",
-                                style = MiuixTheme.textStyles.footnote1,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                            )
-                        }
-                    }
+                    BasicComponent(
+                        title = "正在检查适配",
+                        summary = "正在读取设备与内核信息并比对适配清单。",
+                    )
                 }
             }
         } else {
@@ -838,122 +518,37 @@ fun LiveOcPage(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     colors = CardDefaults.defaultColors(),
                 ) {
-                    Column {
-                        BasicComponent(
-                            title = "当前刷新率",
-                            summary = currentHz?.let { LiveOcController.formatHz(it) } ?: "读取中…",
-                        )
-                        // 依据：B-0 对照 2 已证伪关 AOD 止血（2026-12-27）；不改动用户 AOD 设置，仅客观提示已知黑屏风险。
-                        Text(
-                            text = LiveOcController.BLACK_SCREEN_RISK_NOTICE,
-                            style = MiuixTheme.textStyles.body2,
-                            color = MiuixTheme.colorScheme.error,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                        )
-                        Text(
-                            text = message,
-                            style = MiuixTheme.textStyles.body2,
-                            // 依据：S-1/M-3 回滚或复核失败时用醒目错误色提示需人工处理/重启。
-                            color = if (state == OcState.Error) {
-                                MiuixTheme.colorScheme.error
-                            } else {
-                                MiuixTheme.colorScheme.onSurfaceVariantSummary
-                            },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        )
-                        // 依据：启用失败后提供一键复制入口，Miuix 现有组件，不引入 material。
-                        if (diagnosticDump != null) {
-                            TextButton(
-                                text = "复制诊断信息",
-                                onClick = {
-                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                    clipboard?.setPrimaryClip(
-                                        ClipData.newPlainText("Open_dtbo 诊断信息", diagnosticDump),
-                                    )
-                                },
-                                enabled = !busy,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    BasicComponent(
+                        title = "当前刷新率",
+                        summary = currentHz?.let { LiveOcController.formatHz(it) } ?: "读取中…",
+                    )
+                    BasicComponent(
+                        title = "状态",
+                        summary = message,
+                        // 依据：S-1/M-3 回滚或复核失败时用醒目错误色提示需人工处理/重启。
+                        summaryColor = if (state == OcState.Error) {
+                            BasicComponentDefaults.summaryColor(
+                                color = MiuixTheme.colorScheme.error,
+                                disabledColor = MiuixTheme.colorScheme.error,
                             )
-                        }
-                    }
+                        } else {
+                            BasicComponentDefaults.summaryColor(
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                disabledColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        },
+                    )
                 }
             }
         }
 
         if (entry != null) {
-            item(key = "oc_detail") {
-                SmallTitle(text = "模块信息")
-            }
-            item(key = "oc_detail_card") {
-                Card(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    colors = CardDefaults.defaultColors(),
-                ) {
-                    BasicComponent(title = "适配名称", summary = entry.name)
-                    BasicComponent(title = "当前设备", summary = AppState.deviceInfo?.deviceCodename ?: "未知")
-                    if (!kernelRelease.isNullOrBlank()) {
-                        BasicComponent(title = "当前内核", summary = kernelRelease)
-                    }
-                    BasicComponent(title = "适配设备", summary = entry.device)
-                    BasicComponent(title = "适配内核", summary = entry.kernelRelease)
-                    BasicComponent(title = "模块", summary = entry.moduleName)
-                    BasicComponent(
-                        title = "启用流程",
-                        summary = entry.profile?.let {
-                            "档位描述文件驱动（${it.path.substringAfterLast('/')}）"
-                        } ?: "内置旧流程",
-                    )
-                    BasicComponent(title = "KO 文件", summary = entry.koFileName)
-                    BasicComponent(title = "构建 / 提交时间", summary = entry.displayTime)
-                    entry.builtAt?.commit?.let {
-                        BasicComponent(title = "来源提交", summary = it)
-                    }
-                    if (catalogUpdatedAt != null) {
-                        BasicComponent(title = "适配清单更新", summary = catalogUpdatedAt)
-                    }
-                    if (entry.targetFps != null) {
-                        BasicComponent(title = "目标刷新率", summary = "${entry.targetFps} Hz")
-                    }
-                    if (entry.targetClockHz != null) {
-                        val mhz = entry.targetClockHz / 1_000_000
-                        BasicComponent(
-                            title = "目标 DSI 时钟",
-                            summary = "0x${"%X".format(entry.targetClockHz)} / ${entry.targetClockHz} Hz（${mhz} MHz）",
-                        )
-                    }
-                    entry.notes?.let {
-                        Text(
-                            text = it,
-                            style = MiuixTheme.textStyles.body2,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        )
-                    }
-                }
-            }
             item(key = "oc_actions") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    Text(
-                        text = "启用会加载内核模块并触发一次系统界面重启（约 30 秒）；关闭会恢复原刷新率并重启手机。请避免在通话或重要操作中操作。",
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.error,
-                        modifier = Modifier.padding(bottom = 10.dp),
-                    )
-                    // 依据：B-0 对照 2 已证伪关 AOD 止血（2026-12-27）；无论 AOD 开关均提示已知熄屏/唤醒黑屏风险。
-                    Text(
-                        text = LiveOcController.BLACK_SCREEN_RISK_NOTICE,
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.error,
-                        modifier = Modifier.padding(bottom = 10.dp),
-                    )
-                    // deprecated 对照条目仅作查看/回退参考，App 运行时加载会触发
-                    // failed to find mode 风暴与闪屏/黑屏，禁止直接启用。
                     val deprecated = entry.status.equals("deprecated", ignoreCase = true)
                     if (deprecated && !active) {
                         Text(
@@ -963,24 +558,21 @@ fun LiveOcPage(
                             modifier = Modifier.padding(bottom = 10.dp),
                         )
                     }
-                    val flowActiveForEntry =
-                        flowRunning || (flowState?.active == true && flowProgress.terminal == null)
                     Button(
                         onClick = {
                             when {
-                                active && entry.profile != null -> showRestoreConfirm = true
+                                active && entry.profile != null -> restoreFromProfile(entry)
                                 active -> disable(entry)
-                                else -> showConfirm = true
+                                else -> enable(entry)
                             }
                         },
-                        enabled = !busy && !readOnly && !flowActiveForEntry && (active || !deprecated),
+                        enabled = !busy && !readOnly && (active || !deprecated),
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColorsPrimary(),
                     ) {
                         Text(
                             text = when {
                                 busy -> "处理中…"
-                                flowActiveForEntry -> "流程执行中…"
                                 active && entry.profile != null -> "恢复原厂（卸载模块并重启）"
                                 active -> "关闭临时超频"
                                 deprecated -> "此版本不可启用"
@@ -988,34 +580,10 @@ fun LiveOcPage(
                             }
                         )
                     }
-                    // 开屏自愈未覆盖或用户想立即恢复时提供手动触发，
-                    // 仅在模块已驻留且 DisplayModeRecord 丢失目标档时重启 HWC。
-                    if (active && entry.targetFps != null && displayModeCacheMissing) {
-                        Spacer(Modifier.height(8.dp))
-                        TextButton(
-                            text = "刷新率未生效？点击恢复",
-                            onClick = {
-                                scope.launch(Dispatchers.IO) {
-                                    LiveOcController.ensureRefreshAfterScreenOn(entry)
-                                    currentHz = LiveOcController.currentRefreshHz(context)
-                                    message = "已尝试恢复显示模式，请查看当前刷新率"
-                                }
-                            },
-                            enabled = !busy && !readOnly,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
                     Spacer(Modifier.height(8.dp))
                     TextButton(
                         text = "选择 KO 版本",
                         onClick = { onOpenKoSelector(match) },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    TextButton(
-                        text = "重新检查适配",
-                        onClick = ::loadCatalog,
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -1027,136 +595,31 @@ fun LiveOcPage(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     colors = CardDefaults.defaultColors(),
                 ) {
-                    Column {
-                        Text(
-                            text = "当前设备不支持临时屏幕超频",
-                            style = MiuixTheme.textStyles.title3,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                        )
-                        if (!kernelRelease.isNullOrBlank()) {
-                            BasicComponent(title = "当前内核", summary = kernelRelease)
-                        }
-                        if (readOnly) {
-                            Text(
-                                text = "只读预览模式：未检测到 Root 权限，无法加载内核模块",
-                                style = MiuixTheme.textStyles.body2,
+                    BasicComponent(title = "当前设备不支持临时屏幕超频")
+                    if (!kernelRelease.isNullOrBlank()) {
+                        BasicComponent(title = "当前内核", summary = kernelRelease)
+                    }
+                    if (readOnly) {
+                        BasicComponent(
+                            title = "只读预览模式",
+                            summary = "未检测到 Root 权限，无法加载内核模块",
+                            summaryColor = BasicComponentDefaults.summaryColor(
                                 color = MiuixTheme.colorScheme.error,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                            )
-                        }
-                        Text(
-                            text = match?.reason ?: message,
-                            style = MiuixTheme.textStyles.body2,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                disabledColor = MiuixTheme.colorScheme.error,
+                            ),
                         )
                     }
+                    BasicComponent(
+                        title = "原因",
+                        summary = match?.reason ?: message,
+                        summaryColor = BasicComponentDefaults.summaryColor(
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            disabledColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        ),
+                    )
                 }
-                TextButton(
-                    text = "重新检查适配",
-                    onClick = ::loadCatalog,
-                    enabled = !busy,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                )
             }
         }
     }
 
-    if (showConfirm && entry != null) {
-        WindowDialog(
-            show = true,
-            title = "启用临时屏幕超频",
-            summary = "将从适配仓库下载并校验 ${entry.koFileName}，通过 root 临时加载并调整刷新率设置，随后触发一次系统界面重启（约 30 秒）。不写入分区、不安装 KSU 模块，重启手机后自动失效；关闭时会恢复原刷新率并重启手机。内核模块属于系统级操作，存在显示异常风险，请确认继续。\n" +
-                LiveOcController.BLACK_SCREEN_RISK_NOTICE +
-                if (entry.profile != null) {
-                    "\n该条目带档位描述文件：将按描述文件步骤执行（会重启显示服务，App 可能被系统重启），过程中请解锁屏幕并保持亮屏。"
-                } else {
-                    ""
-                } +
-                if (entry.status == "experimental") {
-                    "\n该版本为实验性（未真机验证）：启用前请确认风险；实验性配置的熄屏/唤醒路径已知可能出现黑屏，需重启恢复。"
-                } else {
-                    ""
-                } +
-                // 依据：M-1 权限被拒时先让用户知情，但不阻断启用（自愈仅是恢复辅助）。
-                if (selfHealPermissionDenied) "\n${LiveOcController.SELF_HEAL_PERMISSION_WARNING}" else "",
-            onDismissRequest = { showConfirm = false },
-        ) {
-            Row(horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(
-                    text = "取消",
-                    onClick = { showConfirm = false },
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(20.dp))
-                TextButton(
-                    text = "继续",
-                    onClick = {
-                        showConfirm = false
-                        enable(entry)
-                    },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
-            }
-        }
-    }
-
-    if (showRestoreConfirm && entry != null) {
-        WindowDialog(
-            show = true,
-            title = "恢复原厂",
-            summary = "将按档位描述文件的 restore 配置执行：卸载内核模块（rmmod）、删除并还原刷新率 settings 基线。" +
-                "恢复完成后必须重启设备才能完全恢复原厂（若描述文件要求，将立即重启；否则请手动重启）。" +
-                "重启会中断当前操作，请确认继续。",
-            onDismissRequest = { showRestoreConfirm = false },
-        ) {
-            Row(horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(
-                    text = "取消",
-                    onClick = { showRestoreConfirm = false },
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(20.dp))
-                TextButton(
-                    text = "恢复并重启",
-                    onClick = {
-                        showRestoreConfirm = false
-                        restoreFromProfile(entry)
-                    },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
-            }
-        }
-    }
-
-    if (showRebootConfirm) {
-        WindowDialog(
-            show = true,
-            title = "重启设备",
-            summary = "重启将中断当前操作并清除临时超频状态（内核模块与显示模式改写仅在本次开机内有效）。请确认继续。",
-            onDismissRequest = { showRebootConfirm = false },
-        ) {
-            Row(horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(
-                    text = "取消",
-                    onClick = { showRebootConfirm = false },
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(20.dp))
-                TextButton(
-                    text = "重启",
-                    onClick = {
-                        showRebootConfirm = false
-                        rebootNow()
-                    },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
-            }
-        }
-    }
 }

@@ -150,4 +150,11 @@ object LiveOcVerifyEvaluator {
         val count = failedModeCount(dmesg)
         return VerifyEval(count <= baseline, "<=$baseline", count.toString())
     }
+
+    /** 毫秒转秒字符串（shell sleep 用）：整秒不带小数，否则保留三位小数并去尾零。 */
+    fun msToSeconds(ms: Long): String {
+        if (ms <= 0L) return "0"
+        if (ms % 1000L == 0L) return (ms / 1000L).toString()
+        return String.format(java.util.Locale.US, "%.3f", ms / 1000.0).trimEnd('0').trimEnd('.')
+    }
 }

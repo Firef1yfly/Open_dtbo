@@ -201,7 +201,7 @@ internal object OcRecovery {
             append(review.formatSummary()).append("\n")
             append("设备可能仍处于超频残留状态，建议重启设备。\n")
         }
-        append("现场文件已保留：$stagedRemote（已生成诊断信息，可点击「复制诊断信息」）\n")
+        append("现场文件已保留：$stagedRemote\n")
         // 依据：rmmod 不回滚就地改写，S1 黑屏风险载体在重启前一直存在，必须明确告知。
         append("内核模式改写残留（rmmod 不回滚就地改写），彻底恢复需重启设备")
     }

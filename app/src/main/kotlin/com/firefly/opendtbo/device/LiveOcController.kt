@@ -596,9 +596,20 @@ object LiveOcController {
      */
     internal const val HWC_LOCK_PATH = "/data/local/tmp/opendtbo_hwc.lock"
     internal const val HWC_SCRIPT_TIMEOUT_SECONDS = 25
+
+    /**
+     * flock 等待上限（秒）。2026-12-27 真机连续两次「锁忙跳过杀 HWC → DRM 未重枚举 →
+     * 验收失败 → 回滚也锁忙跳过 → 残留」级联失败后由 -n（立即跳过）改为 -w（阻塞等待）：
+     * 持锁者自身有 timeout 25 上限，等待不会无限期；互斥性不变（串行化执行），步骤不再被跳过。
+     */
+    internal const val HWC_LOCK_WAIT_SECONDS = 20
+
+    /** 互斥脚本整体 su 超时（ms）：等锁 20s + 内部 timeout 25s + 余量。 */
+    internal const val HWC_EXCLUSIVE_SU_TIMEOUT_MS = 60_000L
+
     /** mkdir 兜底锁忙显式返回 71，与脚本自身失败区分。 */
     internal const val HWC_LOCK_BUSY_EXIT = 71
-    /** 依据：util-linux/toybox flock -n 加锁失败（锁忙）固定返回 1，见 HwcMutexScriptTest 并发用例断言 p2=1。 */
+    /** 依据：util-linux/toybox flock 加锁失败/等待超时（锁忙）固定返回 1，见 HwcMutexScriptTest 并发用例。 */
     internal const val HWC_FLOCK_BUSY_EXIT = 1
 
     internal data class HwcLockCapabilities(val flock: Boolean, val timeout: Boolean)
@@ -681,21 +692,23 @@ object LiveOcController {
             "sh -c ${shellDoubleQuote(inner)}"
         }
         return if (capabilities.flock) {
-            "flock -n $lockPath $body"
+            "flock -w $HWC_LOCK_WAIT_SECONDS $lockPath $body"
         } else {
             buildMkdirFallbackLockScript(body, lockPath)
         }
     }
 
-    /** 带跨进程互斥执行 HWC 相关 root 脚本；锁忙时快速失败并记录原因。 */
+    /** 带跨进程互斥执行 HWC 相关 root 脚本；等锁超时（仍忙）才失败并记录原因。 */
     internal fun runExclusiveHwcScript(script: String, failurePrefix: String): Result<Unit> {
         val caps = probeHwcLockCapabilities()
-        val code = DeviceInfoCollector.suExitCode(buildHwcExclusiveScript(script, caps))
+        val code = DeviceInfoCollector.suDetailed(
+            buildHwcExclusiveScript(script, caps),
+            timeoutMs = HWC_EXCLUSIVE_SU_TIMEOUT_MS,
+        ).exitCode
         if (code == 0) return Result.success(Unit)
-        // 依据：锁竞争导致快速失败必须能区分于脚本本身失败，便于诊断并发双杀风险。
-        // mkdir 兜底锁冲突显式返回 71；flock -n 在锁忙时返回 1（util-linux/toybox 固定语义，
-        // HwcMutexScriptTest 并发用例断言 p2.waitFor()==1），仅在 flock 路径下把 exit 1 映射为锁忙，
-        // 避免把 mkdir 兜底分支中脚本自身的 exit 1 误判为锁忙。
+        // 依据：锁竞争导致失败必须能区分于脚本本身失败，便于诊断并发双杀风险。
+        // mkdir 兜底锁冲突显式返回 71；flock 路径（无论 -w 等待后超时还是瞬间忙）返回 1，
+        // 仅在 flock 路径下把 exit 1 映射为锁忙，避免把 mkdir 兜底分支中脚本自身的 exit 1 误判为锁忙。
         val reason = when {
             code == HWC_LOCK_BUSY_EXIT ->
                 "HWC 互斥锁忙，另一启用/自愈流程正在重启显示服务（已跳过本次杀 HWC）"

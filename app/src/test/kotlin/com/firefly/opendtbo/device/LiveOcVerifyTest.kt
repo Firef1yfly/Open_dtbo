@@ -128,8 +128,8 @@ class LiveOcVerifyTest {
     fun fpsFormattingMatchesScriptLiteral() {
         assertEquals("135", V.formatFps(135.0))
         assertEquals("135.5", V.formatFps(135.5))
-        assertEquals("1", LiveOcFlowScript.msToSeconds(1000))
-        assertEquals("0.5", LiveOcFlowScript.msToSeconds(500))
-        assertEquals("0", LiveOcFlowScript.msToSeconds(0))
+        assertEquals("1", V.msToSeconds(1000))
+        assertEquals("0.5", V.msToSeconds(500))
+        assertEquals("0", V.msToSeconds(0))
     }
 }

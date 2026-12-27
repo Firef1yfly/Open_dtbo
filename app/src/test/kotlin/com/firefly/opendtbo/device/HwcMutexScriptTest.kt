@@ -38,7 +38,7 @@ class HwcMutexScriptTest {
     fun flockScriptIsWrappedWithTimeoutAndSharedLockPath() {
         val caps = LiveOcController.HwcLockCapabilities(flock = true, timeout = true)
         val script = LiveOcController.buildExclusiveRestartHwcAndReapplyScript(entry, caps)
-        assertTrue(script.startsWith("flock -n ${LiveOcController.HWC_LOCK_PATH} timeout 25 sh -c \""), script)
+        assertTrue(script.startsWith("flock -w 20 ${LiveOcController.HWC_LOCK_PATH} timeout 25 sh -c \""), script)
         assertTrue(script.contains("kill \\\$p"), "单引号脚本须安全转义进 sh -c 双引号：$script")
         assertTrue(script.contains("settings put secure miui_refresh_rate '135'"), script)
         // 自愈侧与启用侧共用同一把锁与超时上限。
@@ -68,8 +68,9 @@ class HwcMutexScriptTest {
     }
 
     @Test
-    fun concurrentExclusiveScriptsAllowOnlyOneToKillHwc() {
-        // 依据：M-2 在宿主 shell 用真实 flock 验证两路并发只有一路进入临界区。
+    fun concurrentExclusiveScriptsSerializeInsteadOfSkipping() {
+        // 依据：2026-12-27 真机级联失败后 flock 由 -n（锁忙跳过）改为 -w 20（阻塞等待）：
+        // 两路并发时后一路等待持锁者释放后进入临界区，锁全程互斥，步骤不被跳过。
         val lock = File(System.getProperty("java.io.tmpdir"), "opendtbo-hwc-mutex-${System.nanoTime()}.lock")
         val marker = File(System.getProperty("java.io.tmpdir"), "opendtbo-hwc-mutex-${System.nanoTime()}.out")
         val inner = "echo acquired >> '$marker'; sleep 1"
@@ -83,10 +84,8 @@ class HwcMutexScriptTest {
             Thread.sleep(150)
             val p2 = ProcessBuilder("sh", "-c", scriptB).redirectErrorStream(true).start()
             assertEquals(0, p1.waitFor())
-            assertEquals(1, p2.waitFor())
-            assertEquals(1, marker.readLines().size)
-            // 依据：flock -n 在锁忙时返回 1 且临界区只执行一次；
-            // runExclusiveHwcScript 在 flock 路径下已把 exit 1 映射为专门的锁忙文案（见下一用例）。
+            assertEquals(0, p2.waitFor(), "flock -w 应等待持锁者释放后进入临界区而非跳过")
+            assertEquals(2, marker.readLines().size, "两路都应串行执行临界区")
         } finally {
             lock.delete()
             marker.delete()

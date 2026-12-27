@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Close1
@@ -170,6 +171,12 @@ fun RootStatusCard(
                         text = "点击管理 DTBO 分区",
                         style = MiuixTheme.textStyles.footnote1,
                         color = accent,
+                    )
+                }
+                // 检测中是过渡态：中性底（语义 token）上加原生进度指示，避免空白卡观感。
+                if (accessLevel == null) {
+                    InfiniteProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                     )
                 }
             }

@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Close1
@@ -111,6 +112,7 @@ fun LiveOcStatusCard(
             onClick = onClick,
         ) {
             LiveOcStatusCardContent(title, summary, titleColor, subtitleColor, accent, watermark)
+            checkingProgress(state)
         }
         return
     }
@@ -120,6 +122,17 @@ fun LiveOcStatusCard(
         insideMargin = CardDefaults.InsideMargin,
     ) {
         LiveOcStatusCardContent(title, summary, titleColor, subtitleColor, accent, watermark)
+        checkingProgress(state)
+    }
+}
+
+/** 检测中是过渡态：中性底（语义 token）上加原生进度指示，避免空白卡观感。 */
+@Composable
+private fun checkingProgress(state: LiveOcSupportState) {
+    if (state == LiveOcSupportState.Checking) {
+        InfiniteProgressIndicator(
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        )
     }
 }
 
