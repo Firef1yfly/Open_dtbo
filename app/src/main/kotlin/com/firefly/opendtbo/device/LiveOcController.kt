@@ -458,28 +458,22 @@ object LiveOcController {
         else Result.failure(IllegalStateException("复位显示模式后门失败（exit $code）"))
     }
 
-    /** 带跨进程互斥的启用侧 HWC 重启脚本（与自愈侧共用同一把锁）。 */
-    internal fun buildExclusiveRestartHwcAndReapplyScript(
-        entry: LiveOcCatalog.Entry,
-        capabilities: HwcLockCapabilities = probeHwcLockCapabilities(),
-    ): String = buildHwcExclusiveScript(buildRestartHwcAndReapplyScript(entry), capabilities)
-
     /**
      * 重启 HWC 并在独立 root shell 中等待显示栈重枚举、补写设置。
      * 用户态重启可能杀死 App 进程，因此等待与补写不能放在 App 协程内；
-     * 依据：M-2 通过 flock/mkdir 跨进程锁与 25s 自身超时防止与自愈双杀 HWC。
+     * 依据：脚本带 25s 自身超时上限，防止 binder 卡死无限挂起。
      */
     fun restartHwcAndReapply(entry: LiveOcCatalog.Entry): Result<Unit> =
-        runExclusiveHwcScript(
+        runHwcScript(
             buildRestartHwcAndReapplyScript(entry),
             "重启显示服务并补写设置失败",
         )
 
-    /** 重启 HWC，使其重新读取 DRM 模式列表；与启用/自愈共用跨进程锁。 */
+    /** 重启 HWC，使其重新读取 DRM 模式列表。 */
     fun restartHwc(service: String?): Result<Unit> {
         if (service.isNullOrBlank()) return Result.success(Unit)
         require(SAFE_SETTING.matches(service)) { "服务名不合法" }
-        return runExclusiveHwcScript(
+        return runHwcScript(
             "for p in \$(pidof $service); do kill \$p; done",
             "重启显示合成服务失败",
         )
@@ -600,60 +594,11 @@ object LiveOcController {
     internal fun isInSelfHealCooldownInWindow(lastAt: Long, now: Long): Boolean =
         lastAt > 0L && now - lastAt < SELF_HEAL_COOLDOWN_MS
 
-    /**
-     * 跨进程 HWC 互斥锁路径与脚本超时（秒）。
-     * 依据：M-2 20s 协程熔断无法中断已 fork 的 root shell，
-     * enable 与自愈进程必须用同一把锁保证只有一个能真正杀 HWC。
-     */
-    internal const val HWC_LOCK_PATH = "/data/local/tmp/opendtbo_hwc.lock"
-
-    /** 启用进行中标记（持久化）：开屏自愈链见到即跳过，避免启用窗口内熄屏/点亮引发自愈与启用互抢 HWC 锁。 */
+    /** 启用进行中标记（持久化）：开屏自愈链见到即跳过，避免启用窗口内熄屏/点亮引发自愈与启用并发杀 HWC。 */
     private const val ENABLE_IN_PROGRESS_KEY = "live_oc_enable_in_progress"
+
+    /** HWC 相关 root 脚本自身超时上限（秒）：超时强杀，防 binder 卡死无限挂起。 */
     internal const val HWC_SCRIPT_TIMEOUT_SECONDS = 25
-
-    /**
-     * flock 等待上限（秒）。2026-12-27 真机连续两次「锁忙跳过杀 HWC → DRM 未重枚举 →
-     * 验收失败 → 回滚也锁忙跳过 → 残留」级联失败后由 -n（立即跳过）改为 -w（阻塞等待）：
-     * 持锁者自身有 timeout 25 上限，等待必须大于持锁上限（45 > 25）否则等待者先超时；
-     * 互斥性不变（串行化执行），步骤不再被跳过。
-     */
-    internal const val HWC_LOCK_WAIT_SECONDS = 45
-
-    /** 互斥脚本整体 su 超时（ms）：等锁 45s + 内部 timeout 25s + 余量。 */
-    internal const val HWC_EXCLUSIVE_SU_TIMEOUT_MS = 90_000L
-
-    /** mkdir 兜底锁忙显式返回 71，与脚本自身失败区分。 */
-    internal const val HWC_LOCK_BUSY_EXIT = 71
-    /** 依据：util-linux/toybox flock 加锁失败/等待超时（锁忙）固定返回 1，见 HwcMutexScriptTest 并发用例。 */
-    internal const val HWC_FLOCK_BUSY_EXIT = 1
-
-    internal data class HwcLockCapabilities(val flock: Boolean, val timeout: Boolean)
-
-    @Volatile
-    private var cachedHwcLockCapabilities: HwcLockCapabilities? = null
-
-    /** 供单测注入锁能力探测结果，避免依赖真机 toybox。 */
-    internal var hwcLockCapabilitiesOverride: HwcLockCapabilities? = null
-
-    /** 实现前可用性探测：依据 toybox 是否提供 flock/timeout 选择锁实现。 */
-    internal fun probeHwcLockCapabilities(): HwcLockCapabilities {
-        hwcLockCapabilitiesOverride?.let { return it }
-        cachedHwcLockCapabilities?.let { return it }
-        // 依据：M-2 先探测 command -v flock/timeout，不可用时退化为 mkdir 原子锁 + 过期清理。
-        val out = DeviceInfoCollector.su(
-            "command -v flock >/dev/null 2>&1 && echo FLOCK; " +
-                "command -v timeout >/dev/null 2>&1 && echo TIMEOUT",
-        )
-        val caps = HwcLockCapabilities(out.contains("FLOCK"), out.contains("TIMEOUT"))
-        cachedHwcLockCapabilities = caps
-        return caps
-    }
-
-    /** 仅供单测重置探测缓存。 */
-    internal fun resetHwcLockCapabilitiesProbe() {
-        cachedHwcLockCapabilities = null
-        hwcLockCapabilitiesOverride = null
-    }
 
     /** 将含单引号的 shell 脚本安全嵌入 sh -c "..."（转义反斜杠、双引号、$ 与反引号）。 */
     internal fun shellDoubleQuote(script: String): String =
@@ -664,85 +609,20 @@ object LiveOcController {
             .replace("`", "\\`") + "\""
 
     /**
-     * mkdir 原子锁兜底（仅当 toybox 无 flock 时启用；fail-closed 优先，宁可锁忙也不误删活跃锁）：
-     * - 持锁者把自身 PID 写入 $lock/pid（echo $$ > $lock/pid）；
-     * - 判过期先 kill -0 检查持锁 PID 存活：存活即视为锁忙，绝不清理；
-     * - 仅当 PID 文件缺失/非法或持锁 PID 已退出，且锁目录 mtime > 30s 才视为陈旧并清理；
-     * - trap 退出前校验 $lock/pid 与自身 $$ 一致才 rmdir，绝不删他人锁。
-     * - PID 复用风险：旧 PID 可能被系统复用给无关进程，kill -0 仍会成功；保守视为活跃锁，
-     *   最多造成短暂锁忙（su 30s 超时兜底），不冒险并发杀 HWC。
+     * 在独立 root shell 中执行 HWC 相关脚本（timeout 25s 自身超时上限），不依赖 App 协程存活。
+     *
+     * 依据（2026-12-27 真机定案）：跨进程 flock/mkdir 互斥层整体移除——「锁忙跳过杀 HWC」
+     * 曾导致级联失败（跳过杀 HWC → DRM 模式未重枚举 → 验收失败 → 回滚也跳过 → 135vid 残留），
+     * 且真机取证显示锁忙时持锁方为不可见的泄漏脚本树（su 超时后 root 侧脚本未随 su 主进程一起死，
+     * API 33 无 Process.descendants，destroyTree 只杀 su 主进程）。
+     * 启用与自愈的并发已由「启用进行中」持久化闸、30s 冷却与链内并发闸排除，互斥层非必要；
+     * 已验证的成功配方（手动复现与 legacy 启用链）本身无锁。
      */
-    internal fun buildMkdirFallbackLockScript(
-        body: String,
-        lockPath: String = HWC_LOCK_PATH,
-    ): String =
-        "mkdir $lockPath 2>/dev/null || { " +
-            "pid=\$(cat $lockPath/pid 2>/dev/null); " +
-            "alive=0; " +
-            "case \"\$pid\" in ''|0|*[!0-9]*) alive=0 ;; *) kill -0 \"\$pid\" 2>/dev/null && alive=1 ;; esac; " +
-            "if [ \"\$alive\" = 1 ]; then echo 'HWC lock busy'; exit $HWC_LOCK_BUSY_EXIT; fi; " +
-            "stale=\$(stat -c %Y $lockPath 2>/dev/null || echo 0); " +
-            "now=\$(date +%s); " +
-            "if [ \$((now - stale)) -gt 30 ]; then " +
-            "rm -rf $lockPath; mkdir $lockPath 2>/dev/null || exit $HWC_LOCK_BUSY_EXIT; " +
-            "else echo 'HWC lock busy'; exit $HWC_LOCK_BUSY_EXIT; fi; }; " +
-            "echo \$\$ > $lockPath/pid 2>/dev/null || { rm -f $lockPath/pid; rmdir $lockPath 2>/dev/null; exit $HWC_LOCK_BUSY_EXIT; }; " +
-            // 绝不删他人锁：只有锁目录内的 PID 与自身 $$ 一致才清理自己的锁目录。
-            "trap 'p=\$(cat $lockPath/pid 2>/dev/null); " +
-            "[ \"\$p\" = \"\$\$\" ] && rm -f $lockPath/pid && rmdir $lockPath 2>/dev/null' EXIT INT TERM; " +
-            body
-
-    /**
-     * 给杀 HWC + 补写设置的 root 脚本加跨进程互斥与自身超时上限。
-     * 依据：M-2 首选 flock -n + timeout 25；无 flock 时用 mkdir 原子锁 + 持锁 PID 存活校验兜底。
-     */
-    internal fun buildHwcExclusiveScript(
-        inner: String,
-        capabilities: HwcLockCapabilities = probeHwcLockCapabilities(),
-        lockPath: String = HWC_LOCK_PATH,
-    ): String {
-        val body = if (capabilities.timeout) {
-            "timeout $HWC_SCRIPT_TIMEOUT_SECONDS sh -c ${shellDoubleQuote(inner)}"
-        } else {
-            "sh -c ${shellDoubleQuote(inner)}"
-        }
-        return if (capabilities.flock) {
-            "flock -w $HWC_LOCK_WAIT_SECONDS $lockPath $body"
-        } else {
-            buildMkdirFallbackLockScript(body, lockPath)
-        }
-    }
-
-    /** 带跨进程互斥执行 HWC 相关 root 脚本；等锁超时（仍忙）才失败并记录原因。 */
-    internal fun runExclusiveHwcScript(script: String, failurePrefix: String): Result<Unit> {
-        val caps = probeHwcLockCapabilities()
-        val code = DeviceInfoCollector.suDetailed(
-            buildHwcExclusiveScript(script, caps),
-            timeoutMs = HWC_EXCLUSIVE_SU_TIMEOUT_MS,
-        ).exitCode
-        if (code == 0) return Result.success(Unit)
-        // 依据：锁竞争导致失败必须能区分于脚本本身失败，便于诊断并发双杀风险。
-        // mkdir 兜底锁冲突显式返回 71；flock 路径（无论 -w 等待后超时还是瞬间忙）返回 1，
-        // 仅在 flock 路径下把 exit 1 映射为锁忙，避免把 mkdir 兜底分支中脚本自身的 exit 1 误判为锁忙。
-        // 锁忙时附带现场快照（/proc/locks 全量 + 相关进程完整 cmdline），
-        // 便于定位持锁方：ps 的 comm 列截断且会自匹配 App 进程，改读 /proc/*/cmdline。
-        val diagScript = "cat /proc/locks 2>/dev/null; " +
-            "for d in /proc/[0-9]*; do " +
-            "c=\$(tr '\\0' ' ' < \$d/cmdline 2>/dev/null); " +
-            "case \"\$c\" in " +
-            "*flock*|*opendtbo*|*timeout*|*composer*) echo \"\${d#/proc/} \$c\";; " +
-            "esac; " +
-            "done"
-        val diag = DeviceInfoCollector.su(diagScript).trim().takeLast(1500)
-        val snapshot = if (diag.isNotEmpty()) "；现场快照（/proc/locks 与相关进程）：$diag" else ""
-        val reason = when {
-            code == HWC_LOCK_BUSY_EXIT ->
-                "HWC 互斥锁忙，另一启用/自愈流程正在重启显示服务（已跳过本次杀 HWC）$snapshot"
-            caps.flock && code == HWC_FLOCK_BUSY_EXIT ->
-                "HWC 互斥锁忙，另一方正在重启显示服务（HWC），等待锁超时（flock -w ${HWC_LOCK_WAIT_SECONDS}s），已跳过本次杀 HWC$snapshot"
-            else -> "$failurePrefix（exit $code，若锁忙则本次未杀 HWC）$snapshot"
-        }
-        return Result.failure(IllegalStateException(reason))
+    internal fun runHwcScript(script: String, failurePrefix: String): Result<Unit> {
+        val wrapped = "timeout $HWC_SCRIPT_TIMEOUT_SECONDS sh -c ${shellDoubleQuote(script)}"
+        val code = DeviceInfoCollector.suDetailed(wrapped).exitCode
+        return if (code == 0) Result.success(Unit)
+        else Result.failure(IllegalStateException("$failurePrefix（exit $code）"))
     }
 
     /**
@@ -787,12 +667,6 @@ object LiveOcController {
     internal fun buildSelfHealScript(entry: LiveOcCatalog.Entry): String =
         buildRestartHwcAndReapplyScript(entry)
 
-    /** 带跨进程互斥的自愈脚本：与启用侧共用 HWC_LOCK_PATH，保证只有一个进程能杀 HWC。 */
-    internal fun buildExclusiveSelfHealScript(
-        entry: LiveOcCatalog.Entry,
-        capabilities: HwcLockCapabilities = probeHwcLockCapabilities(),
-    ): String = buildHwcExclusiveScript(buildSelfHealScript(entry), capabilities)
-
     /**
      * 开屏自愈：仅在超频激活且 DisplayModeRecord 缓存丢失目标档，
      * 或 render 帧率实际回落到 120 时才重启 HWC。
@@ -816,9 +690,11 @@ object LiveOcController {
         // 重启 HWC 会触发 Android 用户态重启，本 App 进程可能被杀，
         // 因此把「等待重启完成 + 补写设置」全部放到独立的 root shell 中，
         // 不依赖 App 协程存活；随后由下一次 ACTION_SCREEN_ON 复核最终状态。
-        // 依据：M-2 自愈 root shell 与 enable 共用跨进程锁；锁忙时快速失败，不二次杀 HWC。
-        val code = DeviceInfoCollector.suExitCode(buildExclusiveSelfHealScript(entry))
-        if (code != 0) return@runCatching false
+        // 依据：脚本带 25s 自身超时上限；失败（超时/退出码非 0）返回 false，等下一次开屏复核。
+        return@runCatching runHwcScript(
+            buildSelfHealScript(entry),
+            "开屏自愈重启显示服务失败",
+        ).isSuccess
         // 若进程未被杀，直接给出验收结果；被杀时下一次开屏会复核。
         // 用户态重启可能清空 dmesg，因此不以 verifyLog 为硬门槛：
         // DRM 含目标 vid + DisplayModeRecord 恢复目标档 + 无新增 find_mode 错误即为成功。

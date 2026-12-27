@@ -72,8 +72,6 @@ class SelfHealServiceLifecycleTest {
             }
         }
         try {
-            LiveOcController.hwcLockCapabilitiesOverride =
-                LiveOcController.HwcLockCapabilities(true, true)
             service.runSelfHealChain(entry)
             assertTrue(chainStarted.await(3, java.util.concurrent.TimeUnit.SECONDS))
             assertTrue(service.selfHealRunning.get(), "第一次链执行中并发闸应置位")
@@ -83,7 +81,6 @@ class SelfHealServiceLifecycleTest {
             kotlinx.coroutines.delay(100)
             assertFalse(service.selfHealRunning.get(), "链结束后并发闸应复位")
         } finally {
-            LiveOcController.hwcLockCapabilitiesOverride = null
             LiveOcController.selfHealChainStepProvider = null
             release.countDown()
             service.onDestroyForTest()
@@ -98,8 +95,6 @@ class SelfHealServiceLifecycleTest {
         LiveOcController.armSelfHealCooldown(java.util.concurrent.TimeUnit.MILLISECONDS.toMillis(System.nanoTime()) + 1_000_000L)
         LiveOcController.selfHealChainStepProvider = { steps += it }
         try {
-            LiveOcController.hwcLockCapabilitiesOverride =
-                LiveOcController.HwcLockCapabilities(true, true)
             service.runSelfHealChain(entry)
             kotlinx.coroutines.delay(1800)
             assertEquals(1, service.chainLaunchCount.get())
@@ -107,7 +102,6 @@ class SelfHealServiceLifecycleTest {
             assertFalse(steps.contains("armCooldown"))
             assertFalse(steps.contains("ensureRefreshAfterScreenOn"))
         } finally {
-            LiveOcController.hwcLockCapabilitiesOverride = null
             LiveOcController.selfHealChainStepProvider = null
             LiveOcController.SelfHealCooldownStore.arm(0L)
             service.onDestroyForTest()
@@ -115,7 +109,7 @@ class SelfHealServiceLifecycleTest {
     }
 
     @Test
-    fun chainTimeoutReleasesConcurrencyGateAndRootShellIsBoundedByMutexTimeout() = runBlocking {
+    fun chainTimeoutReleasesConcurrencyGateAndRootShellIsBoundedByScriptTimeout() = runBlocking {
         // 依据：M-4 #3 20s 协程熔断会复位并发闸；root 侧由 M-2 的 flock+timeout 25s 上限约束。
         // 本地 JVM 不启动 20s 真实等待：改为验证超时捕获分支与锁脚本同时具备上限。
         val service = LiveOcSelfHealService()
@@ -124,16 +118,15 @@ class SelfHealServiceLifecycleTest {
             if (step == "ensureRefreshAfterScreenOn") release.await()
         }
         try {
-            LiveOcController.hwcLockCapabilitiesOverride =
-                LiveOcController.HwcLockCapabilities(true, true)
             service.runSelfHealChain(entry)
             kotlinx.coroutines.delay(1800)
             assertTrue(service.selfHealRunning.get())
             service.onDestroyForTest()
             assertFalse(service.selfHealRunning.get(), "onDestroy 必须复位并发闸")
-            assertTrue(LiveOcController.buildExclusiveSelfHealScript(entry).contains("timeout 25"))
+            val selfHealScript = LiveOcController.buildSelfHealScript(entry)
+            assertTrue(selfHealScript.contains("kill \$p"), "自愈脚本应杀 HWC：$selfHealScript")
+            assertTrue(selfHealScript.contains("sleep 8"), "杀 HWC 后应等 8s 再补写设置")
         } finally {
-            LiveOcController.hwcLockCapabilitiesOverride = null
             LiveOcController.selfHealChainStepProvider = null
             release.countDown()
             service.onDestroyForTest()
