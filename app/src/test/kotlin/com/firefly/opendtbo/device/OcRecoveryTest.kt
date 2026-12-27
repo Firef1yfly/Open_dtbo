@@ -128,8 +128,7 @@ class OcRecoveryTest {
     fun failurePlanPreservesStagedKoAndStopsSelfHeal() {
         // 依据：M-4 #3 失败现场是复现内核改写的唯一依据。
         val plan = OcRecovery.enableFailurePlan("/data/local/tmp/oc136b.ko")
-        assertFalse(plan.cleanStagedKo)
-        assertTrue(plan.stopSelfHealService)
+        assertEquals("/data/local/tmp/oc136b.ko", plan.diagnosticRemote)
         assertEquals("/data/local/tmp/oc136b.ko", plan.diagnosticRemote)
     }
 

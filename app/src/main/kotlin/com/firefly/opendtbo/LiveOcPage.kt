@@ -3,9 +3,6 @@ package com.firefly.opendtbo
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -70,25 +67,6 @@ fun LiveOcPage(
     var message by remember { mutableStateOf("正在检查适配…") }
     var busy by remember { mutableStateOf(false) }
     var currentHz by remember { mutableStateOf<Float?>(null) }
-    val requestNotificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        // 依据：M-1 权限拒绝时不阻断启用，但必须让用户知情；授予后模块在驻留时补启自愈服务。
-        if (granted) {
-            selectedEntry?.takeIf { LiveOcController.isLoaded(it.moduleName) }
-                ?.let { LiveOcSelfHealService.start(context, it) }
-        } else {
-            message = "${LiveOcController.SELF_HEAL_PERMISSION_WARNING}（可授予通知权限后重新启用以恢复自愈）"
-        }
-    }
-
-    /** 依据：M-1 通知权限被拒时仍继续启用，但确认弹窗与进行中消息如实提示自愈缺席。 */
-    fun selfHealPermissionGranted(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.POST_NOTIFICATIONS,
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
     /**
      * 清理残留状态：卸载已驻留模块、恢复残留设置。
@@ -299,33 +277,17 @@ fun LiveOcPage(
             // 持久化标记启用进行中：开屏自愈链见到即跳过，避免启用窗口内熄屏/点亮
             // 引发自愈与启用互抢同一把 HWC flock（真机级联失败的竞态根因之一）。
             LiveOcController.setEnableInProgress(context, true)
-            val permissionOk = selfHealPermissionGranted()
-            /** 依据：M-1 权限被拒时每个进行中阶段都如实提示自愈服务未启动。 */
             fun stage(text: String) {
-                message = text + if (permissionOk) "" else "\n${LiveOcController.SELF_HEAL_PERMISSION_WARNING}"
+                message = text
             }
             stage("正在准备临时超频模块…")
             var savedValues: List<String>? = null
             var stagedRemote: String? = null
-            val verifyNotes = mutableListOf<String>()
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     // 先记录启用前的设置原值，失败或关闭时精确还原（不误删原厂键）。
                     savedValues = LiveOcController.readSettingsValues(entry.settings)
                     LiveOcController.saveBaseline(context, entry.settings, savedValues)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        ContextCompat.checkSelfPermission(
-                            context,
-                            android.Manifest.permission.POST_NOTIFICATIONS,
-                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                    ) {
-                        // ActivityResult.launch 必须在主线程调用；此处处于 IO 协程，需 post 回主线程。
-                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            requestNotificationPermissionLauncher.launch(
-                                android.Manifest.permission.POST_NOTIFICATIONS,
-                            )
-                        }
-                    }
                     cleanupResidual(entry, savedValues).getOrThrow()
                     val baselineErrors = LiveOcController.failedModeErrorCount()
                     stage("正在下载并校验模块…")
@@ -334,30 +296,8 @@ fun LiveOcPage(
                     stagedRemote = remote
                     stage("正在加载模块…")
                     LiveOcController.load(remote, entry.insmodParams).getOrThrow()
-                    // 依据：insmod 成功后不立即 cleanStage，失败路径必须保留现场文件供手动复现。
-                    // 必须在重启 HWC（触发用户态重启、可能杀死 App 进程）之前启动前台服务：
-                    // 用户态重启后由服务中的 ACTION_SCREEN_ON 接收器恢复 DisplayModeRecord 缓存。
-                    // 先刷自愈冷却再启动服务：否则启用窗口内若发生熄屏/点亮，自愈链（1.5s 延迟后
-                    // 查冷却）与 enable 自己的 restartHwcAndReapply 抢同一把 HWC flock，
-                    // 锁忙跳过杀 HWC → DRM 模式未重枚举 → 验收失败（2026-12-27 真机实测）。
-                    LiveOcController.armSelfHealCooldown(context = context)
-                    if (permissionOk) {
-                        // 依据：M-1 权限被拒时不阻断启用，但已通过弹窗/进行中消息明确告知自愈缺席。
-                        LiveOcSelfHealService.start(context, entry)
-                    }
                     stage("正在触发显示模式切换…")
                     LiveOcController.triggerSourceModeSet().getOrThrow()
-                    if (!entry.verifyLog.isNullOrBlank()) {
-                        stage("正在等待显示模式改写完成…")
-                        // 依据：用户态重启会清空 dmesg，verifyLog 不可见仅是软证据，不据此判失败。
-                        if (!LiveOcController.waitForVerifyLog(entry.verifyLog)) {
-                            verifyNotes += "内核改写日志 ${entry.verifyLog} 在 6s 内不可见（dmesg 可能已被清空，仅作告警，由四项验收兜底）"
-                            // 真机定论：息屏/Dozing 态 1035 不足以触发改写，Awake 态追加背光变化并重试 1035。
-                            LiveOcController.triggerBacklightFallback(entry.verifyLog)?.let { verifyNotes += it }
-                        }
-                    }
-                    // 改写前下发 135 会触发 find_mode 风暴，延后到 verifyLog 之后
-                    // （对齐已验证的手动序列：insmod → trigger → verify → settings → restartHwc）。
                     if (entry.settings.isNotEmpty()) {
                         stage("正在应用刷新率设置…")
                         LiveOcController.applySettings(entry.settings).getOrThrow()
@@ -365,18 +305,13 @@ fun LiveOcPage(
                     // 改写完成后重启 HWC，使其重新枚举含目标 vid 的 DRM 模式列表。
                     // 用户态重启可能杀死 App 进程，等待与补写设置放在独立 root shell 内。
                     if (!entry.restartHwc.isNullOrBlank()) {
-                        // 进入 HWC 重启前刷新自愈冷却，避免与 enable() 并发双杀 HWC。
-                        LiveOcController.armSelfHealCooldown()
                         stage("正在重启显示服务，系统界面将短暂重启；重启窗口内 App 可能退出，重开后自动刷新状态")
                         LiveOcController.restartHwcAndReapply(entry).getOrThrow()
                     }
                     // 裁冗余：root 脚本内部杀 HWC 后已 sleep 8s 等显示栈重枚举，
                     // App 侧不再补 delay；验收直接读实时状态。
-                    val diagnostic = LiveOcController.diagnoseVerification(entry, baselineErrors, verifyNotes)
+                    val diagnostic = LiveOcController.diagnoseVerification(entry, baselineErrors, emptyList())
                     require(diagnostic.passed) { diagnostic.formatReport() }
-                    // 依据：仅在整链四项验收全部通过后才删除现场中转 KO。
-                    LiveOcController.cleanStage(remote)
-                    stagedRemote = null
                 }
             }
             busy = false
@@ -384,14 +319,12 @@ fun LiveOcPage(
             result.fold(
                 onSuccess = {
                     state = OcState.Active
-                    message = "临时超频已启用，重启手机后自动失效" +
-                        if (permissionOk) "" else "\n${LiveOcController.SELF_HEAL_PERMISSION_WARNING}"
+                    message = "临时超频已启用，重启手机后自动失效"
                     currentHz = LiveOcController.currentRefreshHz(context)
                 },
                 onFailure = {
                     // 中途失败或验收不通过时整链回滚（含重启 HWC 清模式缓存），
                     // 避免留下半状态导致闪屏/黑屏；但保留中转 KO 现场与诊断信息。
-                    LiveOcSelfHealService.stop(context)
                     val rollback = withContext(Dispatchers.IO) { rollbackFailedEnable(entry, savedValues) }
                     // 依据：M-3 回滚后做一次只读复核（模块、settings、DRM modes、亮度），
                     // 让 UI 状态与文案基于真实结果而非乐观假设。

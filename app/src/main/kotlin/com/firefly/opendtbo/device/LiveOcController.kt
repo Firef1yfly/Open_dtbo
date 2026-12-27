@@ -42,13 +42,6 @@ object LiveOcController {
             line.trim().split(Regex("\\s+")).firstOrNull() == moduleName
         }
 
-    /** 检查内核日志里是否出现模块加载成功标记（允许空格分隔的词组）。 */
-    fun hasVerifyLog(marker: String): Boolean {
-        val trimmed = marker.trim()
-        if (trimmed.isEmpty() || !SAFE_LOG_MARKER.matches(trimmed)) return false
-        val out = DeviceInfoCollector.su("dmesg", "|", "grep", "-q", "'$trimmed'; echo $?")
-        return out.trim() == "0"
-    }
 
     /** 实时读取当前显示刷新率（不用 AppState 缓存）。 */
     fun currentRefreshHz(context: Context): Float {
@@ -269,9 +262,6 @@ object LiveOcController {
     internal const val BLACK_SCREEN_RISK_NOTICE =
         "已知问题：135Hz 生效期间熄屏/唤醒存在黑屏风险，可能需重启恢复（正在开发 KO 侧修复）"
 
-    /** 通知权限被拒时自愈服务缺席的风险提示（确认弹窗与进行中消息共用）。 */
-    internal const val SELF_HEAL_PERMISSION_WARNING =
-        "自愈服务未启动（通知权限被拒），熄屏后可能无法自动恢复显示状态"
 
     /** 判断当前值是否等于超频目标值（即启用态残留）。 */
     internal fun isResidualValue(current: String, target: String): Boolean {
@@ -390,43 +380,13 @@ object LiveOcController {
         return out.lineSequence().map { it.trim() }.lastOrNull()?.toIntOrNull() ?: 0
     }
 
-    /**
-     * 在限定时间内轮询内核改写成功标记（软证据：用户态重启会清空 dmesg，
-     * 看不到改写日志不等于改写失败，最终由四项验收兜底）。
-     */
-    fun waitForVerifyLog(marker: String, timeoutMs: Long = 6000): Boolean {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (hasVerifyLog(marker)) return true
-            Thread.sleep(200)
-        }
-        return hasVerifyLog(marker)
-    }
 
-    /**
-     * 息屏/Dozing 态 1035 不足以触发就地改写，追加一次真实背光变化后再试一次 1035。
-     * 依据：非 Awake 态跳过兜底，避免在 Dozing 态把屏幕点亮造成困扰，并在报告中注明。
-     */
-    internal fun buildBacklightFallbackScript(): String =
-        "cur=\$(cat /sys/class/leds/lcd-backlight/brightness 2>/dev/null); " +
-            "case \"\$cur\" in ''|*[!0-9]*) cur=128;; esac; " +
-            "if [ \"\$cur\" -gt 0 ]; then alt=\$((cur - 1)); else alt=1; fi; " +
-            "echo \"\$alt\" > /sys/class/leds/lcd-backlight/brightness; " +
-            "sleep 1; echo \"\$cur\" > /sys/class/leds/lcd-backlight/brightness; " +
-            "sleep 1; service call SurfaceFlinger 1035 i32 2; sleep 1; " +
-            "service call SurfaceFlinger 1035 i32 0"
-
-    /** 仅当 dumpsys power 显示 Awake 时执行背光变化兜底，返回跳过原因或执行结果。 */
-    fun triggerBacklightFallback(marker: String, timeoutMs: Long = 6000): String? {
-        val power = DeviceInfoCollector.su("dumpsys", "power")
-        val awake = power.lineSequence().any { it.contains("mWakefulness=Awake") }
-        if (!awake) {
-            // 依据：Dozing 态不应把屏幕点亮，跳过兜底并在诊断报告注明。
-            return "背光兜底已跳过：dumpsys power 非 Awake（息屏/Dozing 态不点亮屏幕）"
-        }
-        DeviceInfoCollector.suExitCode(buildBacklightFallbackScript())
-        return if (waitForVerifyLog(marker, timeoutMs)) null
-        else "背光变化兜底后仍未在 ${timeoutMs / 1000}s 内观察到改写日志（dmesg 可能已被清空，以四项验收为准）"
+    /** 检查内核日志里是否出现模块加载成功标记（允许空格分隔的词组）。 */
+    fun hasVerifyLog(marker: String): Boolean {
+        val trimmed = marker.trim()
+        if (trimmed.isEmpty() || !SAFE_LOG_MARKER.matches(trimmed)) return false
+        val out = DeviceInfoCollector.su("dmesg", "|", "grep", "-q", "'$trimmed'; echo $?")
+        return out.trim() == "0"
     }
 
     /**
@@ -842,7 +802,6 @@ object LiveOcController {
         add(buildTriggerSourceModeSetScript())
         // 依据：verifyLog 仅作软证据（dmesg 可能被清空），保留检查步骤但不作为硬门槛。
         if (!entry.verifyLog.isNullOrBlank()) add("dmesg | grep -q '${entry.verifyLog.trim()}'")
-        add(buildBacklightFallbackScript())
         add(buildApplySettingsScript(entry.settings))
         add(buildRestartHwcAndReapplyScript(entry))
     }.filter { it.isNotBlank() }.joinToString("; ")

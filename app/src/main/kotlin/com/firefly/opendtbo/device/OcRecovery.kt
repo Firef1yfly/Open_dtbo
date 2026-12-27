@@ -131,11 +131,7 @@ internal object OcRecovery {
      * 依据：失败现场是复现内核改写问题的唯一依据，清理仅允许发生在关闭或验收全绿后。
      */
     internal fun enableFailurePlan(stagedRemote: String): OcEnableFailurePlan =
-        OcEnableFailurePlan(
-            cleanStagedKo = false,
-            stopSelfHealService = true,
-            diagnosticRemote = stagedRemote,
-        )
+        OcEnableFailurePlan(diagnosticRemote = stagedRemote)
 
     /** 回滚后的只读复核结果。 */
     internal data class OcRollbackReview(
@@ -208,8 +204,6 @@ internal object OcRecovery {
 }
 
 internal data class OcEnableFailurePlan(
-    val cleanStagedKo: Boolean,
-    val stopSelfHealService: Boolean,
     val diagnosticRemote: String,
 )
 
@@ -217,105 +211,73 @@ internal data class OcEnableFailurePlan(
 internal interface OcEnableActions {
     fun readSettingsValues(settings: List<LiveOcCatalog.Setting>): List<String> = emptyList()
     fun saveBaseline(values: List<String>)
-    fun requestNotificationPermission()
-    fun selfHealPermissionGranted(): Boolean
     fun failedModeErrorCount(): Int
     fun downloadKo(): File
     fun stageKo(ko: File): String
     fun load(remote: String, params: String)
-    fun startSelfHealService()
     fun triggerSourceModeSet()
-    fun waitForVerifyLog(marker: String): Boolean
-    fun triggerBacklightFallback(marker: String): String?
     fun applySettings(settings: List<LiveOcCatalog.Setting>)
-    fun armSelfHealCooldown()
     fun restartHwcAndReapply()
-    fun delayBeforeVerification()
     fun diagnoseVerification(baselineErrors: Int, notes: List<String>): Boolean
-    fun cleanStage(remote: String)
-    fun stopSelfHealService()
     fun rollbackFailedEnable(baselineValues: List<String>?): OcRecoveryReport
     fun reviewRollback(baselineValues: List<String>?): OcRecovery.OcRollbackReview
     fun buildDiagnosticDump(remote: String): String
 }
 
-/** 启用链结果：失败路径保留现场、产诊断文本并停止自愈服务。 */
+/** 启用链结果：失败路径保留现场并产诊断文本。 */
 internal data class OcEnableOutcome(
     val succeeded: Boolean,
     val failureReason: String?,
     val stagedRemote: String?,
-    val cleanedStagedKo: Boolean,
-    val stoppedSelfHealService: Boolean,
     val diagnosticDump: String?,
     val rollback: OcRecoveryReport?,
     val review: OcRecovery.OcRollbackReview?,
-    val selfHealPermissionGranted: Boolean,
 )
 
 /**
  * 启用链驱动的纯编排：与 LiveOcPage.enable 的 action 序列同构，供离线单测验证
  * 改写前无 settings 写入、失败保留现场与回滚复核；真实 UI 仍调用各自 LiveOcController 方法。
- * 依据：M-4 关键路径此前只能用 Compose 页面内联函数覆盖，无法离线断言命令顺序。
+ * 依据（2026-12-27）：启用链已裁剪为已验证成功配方形态——读基线 → 下载校验 → insmod →
+ * 触发改写 → 写 settings → 重启 HWC（脚本内 sleep 8 + 补写）→ 验收；失败保留现场并回滚。
  */
 internal object OcEnableDriver {
     internal fun run(
         entry: LiveOcCatalog.Entry,
         actions: OcEnableActions,
     ): OcEnableOutcome {
-        val permissionOk = actions.selfHealPermissionGranted()
         var savedValues: List<String> = emptyList()
         var stagedRemote: String? = null
-        val verifyNotes = mutableListOf<String>()
         try {
             savedValues = actions.readSettingsValues(settingsOf(entry))
             actions.saveBaseline(savedValues)
-            if (!permissionOk) actions.requestNotificationPermission()
             actions.failedModeErrorCount()
             val ko = actions.downloadKo()
             stagedRemote = actions.stageKo(ko)
             actions.load(stagedRemote, entry.insmodParams)
-            if (permissionOk) actions.startSelfHealService()
             actions.triggerSourceModeSet()
-            if (!entry.verifyLog.isNullOrBlank() && !actions.waitForVerifyLog(entry.verifyLog)) {
-                verifyNotes += "内核改写日志 ${entry.verifyLog} 在 6s 内不可见（仅作告警）"
-                actions.triggerBacklightFallback(entry.verifyLog)?.let { verifyNotes += it }
-            }
             if (entry.settings.isNotEmpty()) actions.applySettings(settingsOf(entry))
-            if (!entry.restartHwc.isNullOrBlank()) {
-                actions.armSelfHealCooldown()
-                actions.restartHwcAndReapply()
-            }
-            actions.delayBeforeVerification()
-            val diagOk = actions.diagnoseVerification(0, verifyNotes)
+            if (!entry.restartHwc.isNullOrBlank()) actions.restartHwcAndReapply()
+            val diagOk = actions.diagnoseVerification(0, emptyList())
             if (!diagOk) throw IllegalStateException("验收未通过")
-            actions.cleanStage(stagedRemote)
             return OcEnableOutcome(
                 succeeded = true,
                 failureReason = null,
                 stagedRemote = null,
-                cleanedStagedKo = true,
-                stoppedSelfHealService = false,
                 diagnosticDump = null,
                 rollback = null,
                 review = null,
-                selfHealPermissionGranted = permissionOk,
             )
         } catch (error: Throwable) {
             val remote = stagedRemote ?: "/data/local/tmp/${entry.moduleName}.ko"
-            val plan = OcRecovery.enableFailurePlan(remote)
-            if (plan.stopSelfHealService) actions.stopSelfHealService()
             val rollback = actions.rollbackFailedEnable(savedValues)
             val review = actions.reviewRollback(savedValues)
             return OcEnableOutcome(
                 succeeded = false,
                 failureReason = error.message ?: "未知错误",
                 stagedRemote = remote,
-                cleanedStagedKo = plan.cleanStagedKo,
-                stoppedSelfHealService = plan.stopSelfHealService,
                 diagnosticDump = actions.buildDiagnosticDump(remote),
                 rollback = rollback,
                 review = review,
-                selfHealPermissionGranted = permissionOk,
             )
         }
     }

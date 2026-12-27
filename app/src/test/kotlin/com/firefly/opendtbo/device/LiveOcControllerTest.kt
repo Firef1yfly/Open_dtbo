@@ -240,15 +240,6 @@ class LiveOcControllerTest {
     }
 
     @Test
-    fun backlightFallbackScriptChangesBrightnessAndRetries1035() {
-        val script = LiveOcController.buildBacklightFallbackScript()
-        assertTrue(script.contains("/sys/class/leds/lcd-backlight/brightness"))
-        assertTrue(script.contains("service call SurfaceFlinger 1035 i32 2"))
-        assertTrue(script.contains("service call SurfaceFlinger 1035 i32 0"))
-        assertTrue(script.indexOf("echo \"\$alt\"") < script.indexOf("echo \"\$cur\" >"))
-    }
-
-    @Test
     fun verifyStagedKoRejectsSizeAndShaMismatch() = withFakeSu(
         "echo 'SIZE:33536'; echo 'SHA:${entry.sha256}  /data/local/tmp/oc136b.ko'",
     ) {
