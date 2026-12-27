@@ -370,7 +370,8 @@ fun LiveOcPage(
                         stage("正在重启显示服务，系统界面将短暂重启…")
                         LiveOcController.restartHwcAndReapply(entry).getOrThrow()
                     }
-                    delay(1500)
+                    // 裁冗余：root 脚本内部杀 HWC 后已 sleep 8s 等显示栈重枚举，
+                    // App 侧不再补 delay；验收直接读实时状态。
                     val diagnostic = LiveOcController.diagnoseVerification(entry, baselineErrors, verifyNotes)
                     require(diagnostic.passed) { diagnostic.formatReport() }
                     // 依据：仅在整链四项验收全部通过后才删除现场中转 KO。

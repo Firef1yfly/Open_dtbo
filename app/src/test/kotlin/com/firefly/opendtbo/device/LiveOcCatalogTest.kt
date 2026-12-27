@@ -265,7 +265,9 @@ class LiveOcCatalogTest {
         val script = LiveOcController.buildSelfHealScript(entry)
         assertTrue(script.startsWith("for p in \$(pidof vendor.qti.hardware.display.composer-service); do kill \$p; done"))
         assertTrue(script.contains("sleep 8;"))
-        assertEquals(3, script.split("settings put secure miui_refresh_rate '135'").size - 1)
+        // 默认 repeats=1：杀 HWC 后 sleep 8s 已覆盖用户态重启窗口，单次补写即可 stick，
+        // 晚到的设置重置由 refreshStatus 残留检测兜底。
+        assertEquals(1, script.split("settings put secure miui_refresh_rate '135'").size - 1)
         assertTrue(script.contains(" kill \$p;")) // 脚本中必须保留字面变量，交给 root shell 展开
         // 自触发亮屏广播会在服务重建后循环杀 HWC，已移除
         assertFalse(script.contains("am broadcast -a android.intent.action.SCREEN_ON"))

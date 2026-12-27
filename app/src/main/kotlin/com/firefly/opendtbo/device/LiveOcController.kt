@@ -745,10 +745,14 @@ object LiveOcController {
         return Result.failure(IllegalStateException(reason))
     }
 
-    /** 构建重启 HWC 后等待并补写设置的独立 root shell 脚本，不依赖 App 进程存活。 */
+    /**
+     * 构建重启 HWC 后等待并补写设置的独立 root shell 脚本，不依赖 App 进程存活。
+     * repeats 默认 1：杀 HWC 后 sleep 8s 已覆盖用户态重启窗口，单次补写即可 stick；
+     * 晚到的设置重置由页面 refreshStatus 的残留检测兜底（reOpen 时复核重应用）。
+     */
     internal fun buildRestartHwcAndReapplyScript(
         entry: LiveOcCatalog.Entry,
-        repeats: Int = 3,
+        repeats: Int = 1,
         waitSeconds: Int = 8,
     ): String {
         require(repeats in 1..20) { "重复次数超出范围" }
@@ -765,7 +769,7 @@ object LiveOcController {
             }
         }
         // 与真机验证通过的恢复时序一致：杀 HWC 后等待 8 秒让显示栈重新枚举，
-        // 再连续补写 MIUI 设置（覆盖启动期设置重置）。
+        // 再补写一次 MIUI 设置（覆盖启动期设置重置）。
         return if (entry.restartHwc.isNullOrBlank()) {
             "sleep $waitSeconds; $settingsScript"
         } else {
