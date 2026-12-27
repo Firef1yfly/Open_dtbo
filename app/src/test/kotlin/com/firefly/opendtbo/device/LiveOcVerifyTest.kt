@@ -42,9 +42,9 @@ class LiveOcVerifyTest {
     @Test
     fun activeModeFpsParsesVsyncRate() {
         val dump = "DisplayDevice: activeMode={id=1, width=1280, height=2772, refreshRate=135.0, vsyncRate=135.00}\n"
-        assertTrue(V.activeModeFps(dump, 135.0, 0.0).passed)
-        assertFalse(V.activeModeFps(dump, 120.0, 0.0).passed)
-        assertTrue(V.activeModeFps(dump, 133.0, 2.0).passed)
+        assertTrue(V.activeModeFps(dump, 135.0).passed)
+        assertFalse(V.activeModeFps(dump, 120.0).passed)
+        assertTrue(V.activeModeFps(dump, 133.0, listOf(131, 137)).passed)
         assertFalse(V.activeModeFps("no active mode", 135.0).passed)
     }
 
@@ -76,13 +76,26 @@ class LiveOcVerifyTest {
               <node index="1" text="其他 60Hz" />
             </hierarchy>
         """.trimIndent()
-        assertTrue(V.appText(xml, "当前刷新率 [0-9]+", 135.0, 2.0).passed)
-        assertTrue(V.appText(xml, "当前刷新率 [0-9]+", 133.0, 2.0).passed)
-        assertFalse(V.appText(xml, "当前刷新率 [0-9]+", 120.0, 2.0).passed)
-        assertFalse(V.appText(xml, "不存在 [0-9]+", 135.0, 2.0).passed)
+        assertTrue(V.appText(xml, "当前刷新率 [0-9]+", 135.0, listOf(120, 135)).passed)
+        assertTrue(V.appText(xml, "当前刷新率 [0-9]+", 133.0, listOf(133, 137)).passed)
+        assertFalse(V.appText(xml, "当前刷新率 [0-9]+", 120.0, listOf(118, 122)).passed)
+        assertFalse(V.appText(xml, "不存在 [0-9]+", 135.0, listOf(133, 137)).passed)
         // pattern 只匹配文字标签时，退化为取命中行首个数字
-        assertTrue(V.appText("""<node text="FPS 135" />""", "FPS", 135.0, 0.0).passed)
-        assertFalse(V.appText(xml, "[", 135.0, 2.0).passed)
+        assertTrue(V.appText("""<node text="FPS 135" />""", "FPS", 135.0).passed)
+        assertFalse(V.appText(xml, "[", 135.0, listOf(133, 137)).passed)
+    }
+
+    @Test
+    fun fpsToleranceListSemanticsInclusiveInterval() {
+        // [120, 135] 为闭区间：端点 120 与 135 都通过，110 不通过
+        assertTrue(V.fpsWithin(135.0, 135.0, listOf(120, 135)))
+        assertTrue(V.fpsWithin(120.0, 135.0, listOf(120, 135)))
+        assertFalse(V.fpsWithin(110.0, 135.0, listOf(120, 135)))
+        // 单元素保留对称容差语义，空数组要求精确匹配
+        assertTrue(V.fpsWithin(133.0, 135.0, listOf(2)))
+        assertFalse(V.fpsWithin(132.0, 135.0, listOf(2)))
+        assertTrue(V.fpsWithin(135.0, 135.0, emptyList()))
+        assertFalse(V.fpsWithin(134.0, 135.0, emptyList()))
     }
 
     @Test

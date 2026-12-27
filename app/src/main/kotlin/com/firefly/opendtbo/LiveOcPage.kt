@@ -40,6 +40,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
+import com.firefly.opendtbo.device.DeviceInfoCollector
 import com.firefly.opendtbo.device.LiveOcCatalog
 import com.firefly.opendtbo.device.LiveOcController
 import com.firefly.opendtbo.device.LiveOcFlowLogParser
@@ -307,8 +308,17 @@ fun LiveOcPage(
                     LiveOcController.saveBaseline(context, settings, baseline)
                     val ko = LiveOcCatalog.downloadKo(context.cacheDir, entry).getOrThrow()
                     val remote = LiveOcController.stageKo(ko, moduleName, entry.sha256).getOrThrow()
-                    val script = LiveOcFlowScript.generate(entry, profile, remote)
+                    // 分段执行：kill HWC 会触发用户态软重启并杀死 root 侧脚本（含本 App 进程），
+                    // 单脚本跨软重启的顺序执行假设不成立。含 killProcess 的 profile 拆成
+                    // pre（到 kill 为止）+ post（软重启完成后由 App 检测并启动）两段脚本。
+                    val hasKill = profile.steps.any { it.op == "killProcess" }
+                    val script = if (hasKill) {
+                        LiveOcFlowScript.generate(entry, profile, remote, LiveOcFlowScript.SEGMENT_PRE)
+                    } else {
+                        LiveOcFlowScript.generate(entry, profile, remote)
+                    }
                     LiveOcFlowRunner.stageScript(context, script).getOrThrow()
+                    val prePids = if (hasKill) LiveOcFlowRunner.snapshotWatchPids() else ""
                     val savedState = LiveOcFlowRunner.State(
                         active = true,
                         entryId = entry.id,
@@ -317,6 +327,8 @@ fun LiveOcPage(
                         totalSteps = profile.steps.size,
                         startedAt = System.currentTimeMillis(),
                         moduleName = moduleName,
+                        phase = if (hasKill) LiveOcFlowScript.SEGMENT_PRE else LiveOcFlowScript.SEGMENT_FULL,
+                        prePids = prePids,
                     )
                     // 先持久化「流程进行中」再启动脚本：启动瞬间 App 被杀也能续读日志。
                     LiveOcFlowRunner.saveState(context, savedState)
@@ -345,6 +357,52 @@ fun LiveOcPage(
                     message = "启动档位描述文件流程失败：${error.message ?: "未知错误"}"
                 },
             )
+        }
+    }
+
+    /**
+     * pre 段完成且用户态软重启已发生时，启动 post 段脚本（追加日志、不清 stayon）。
+     * 重启未完成时不做任何事，由轮询循环在重启完成后调用本函数。
+     */
+    fun maybeLaunchPost(state: LiveOcFlowRunner.State) {
+        if (state.postLaunched || state.phase != LiveOcFlowRunner.PHASE_PRE_DONE) return
+        if (!LiveOcFlowRunner.userSpaceRestarted(state.prePids)) return
+        scope.launch {
+            val entry = match?.entry ?: return@launch
+            val profile = LiveOcProfile.loadCached(context.cacheDir, entry.profile) ?: flowProfile
+            if (profile == null) {
+                message = "无法继续流程：档位描述文件缓存丢失，请点「恢复原厂」后重试"
+                return@launch
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val remote = LiveOcController.stagePath(profile.effectiveModuleName(entry))
+                    val script = LiveOcFlowScript.generate(entry, profile, remote, LiveOcFlowScript.SEGMENT_POST)
+                    LiveOcFlowRunner.stageScript(context, script).getOrThrow()
+                    val advanced = state.copy(phase = LiveOcFlowScript.SEGMENT_POST, postLaunched = true)
+                    LiveOcFlowRunner.saveState(context, advanced)
+                    flowState = advanced
+                    val launch = LiveOcFlowRunner.launchDetached(appendLog = true)
+                    if (launch.isFailure) {
+                        val rolled = advanced.copy(phase = LiveOcFlowRunner.PHASE_PRE_DONE, postLaunched = false)
+                        LiveOcFlowRunner.saveState(context, rolled)
+                        flowState = rolled
+                        throw launch.exceptionOrNull() ?: IllegalStateException("启动 post 段脚本失败")
+                    }
+                    android.util.Log.d("OpenDtbo", "post 段脚本已启动")
+                }
+            }
+            result.onFailure { message = "启动 post 段流程失败：${it.message ?: "未知错误"}" }
+        }
+    }
+
+    /** 流程失败/中止/脚本死亡时兜底清理 stayon（脚本死亡时其自身收尾清理不会执行）。 */
+    fun cleanupStayOn() {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                DeviceInfoCollector.su("svc", "power", "stayon", "false")
+                DeviceInfoCollector.su("settings", "delete", "global", "stay_on_while_plugged_in")
+            }
         }
     }
 
@@ -616,6 +674,16 @@ fun LiveOcPage(
                 applyFlowTerminal(progress)
             } else if (saved.active) {
                 flowRunning = true
+                // App 可能死于 pre_done 等待窗口：日志已有 PRE_DONE 但 phase 还停在 pre，重新推导。
+                var effective = saved
+                if (saved.phase == LiveOcFlowScript.SEGMENT_PRE && progress.preDone) {
+                    effective = saved.copy(phase = LiveOcFlowRunner.PHASE_PRE_DONE)
+                    flowState = effective
+                    LiveOcFlowRunner.saveState(context, effective)
+                }
+                if (effective.phase == LiveOcFlowRunner.PHASE_PRE_DONE && !effective.postLaunched) {
+                    maybeLaunchPost(effective)
+                }
             }
         }
     }
@@ -631,8 +699,35 @@ fun LiveOcPage(
             flowProgress = progress
             if (progress.terminal != null) {
                 LiveOcFlowRunner.saveState(context, saved.copy(active = false))
+                if (progress.terminal != FlowTerminalStatus.SUCCESS) cleanupStayOn()
                 applyFlowTerminal(progress)
                 break
+            }
+            // 阶段推进：pre 段完成(PRE_DONE) → 检测用户态软重启完成 → 启动 post 段脚本。
+            var current = flowState ?: break
+            if (current.phase == LiveOcFlowScript.SEGMENT_PRE && progress.preDone) {
+                current = current.copy(phase = LiveOcFlowRunner.PHASE_PRE_DONE)
+                flowState = current
+                LiveOcFlowRunner.saveState(context, current)
+            }
+            if (current.phase == LiveOcFlowRunner.PHASE_PRE_DONE && !current.postLaunched) {
+                maybeLaunchPost(current)
+            }
+            // 脚本死亡检测：pre_done 等待窗口脚本退出属设计；其余阶段「无终态 + 进程消失」＝死亡。
+            if (current.phase != LiveOcFlowRunner.PHASE_PRE_DONE && log.isNotEmpty()) {
+                val alive = withContext(Dispatchers.IO) { LiveOcFlowRunner.isScriptAlive() }
+                if (!alive) {
+                    LiveOcFlowRunner.saveState(context, current.copy(active = false))
+                    cleanupStayOn()
+                    flowRunning = false
+                    applyFlowTerminal(
+                        progress.copy(
+                            terminal = FlowTerminalStatus.FAILED,
+                            terminalReason = "流程脚本进程异常退出（phase=${current.phase}），后续步骤未执行",
+                        ),
+                    )
+                    break
+                }
             }
             delay(1000)
         }
@@ -977,6 +1072,11 @@ fun LiveOcPage(
                 LiveOcController.BLACK_SCREEN_RISK_NOTICE +
                 if (entry.profile != null) {
                     "\n该条目带档位描述文件：将按描述文件步骤执行（会重启显示服务，App 可能被系统重启），过程中请解锁屏幕并保持亮屏。"
+                } else {
+                    ""
+                } +
+                if (entry.status == "experimental") {
+                    "\n该版本为实验性（未真机验证）：启用前请确认风险；实验性配置的熄屏/唤醒路径已知可能出现黑屏，需重启恢复。"
                 } else {
                     ""
                 } +

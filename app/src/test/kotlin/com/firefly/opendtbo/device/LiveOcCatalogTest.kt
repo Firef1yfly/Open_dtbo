@@ -280,4 +280,24 @@ class LiveOcCatalogTest {
         assertTrue(LiveOcController.isRenderRateAtTargetInDump(spec120, 120))
         assertFalse(LiveOcController.isRenderRateAtTargetInDump("", 135))
     }
+
+    @Test
+    fun forDeviceSortsVerifiedBeforeExperimentalBeforeDeprecated() {
+        val sha = "a".repeat(64)
+        val json = """
+            {
+              "schemaVersion": 1,
+              "entries": [
+                {"id": "exp", "name": "exp", "device": "onyx", "kernelRelease": "k1", "moduleName": "m", "koPath": "ko/onyx/m.ko", "sha256": "$sha", "status": "experimental", "builtAt": {"date": "2026-12-27"}},
+                {"id": "dep", "name": "dep", "device": "onyx", "kernelRelease": "k1", "moduleName": "m", "koPath": "ko/onyx/m.ko", "sha256": "$sha", "status": "deprecated", "builtAt": {"date": "2026-12-28"}},
+                {"id": "ver", "name": "ver", "device": "onyx", "kernelRelease": "k1", "moduleName": "m", "koPath": "ko/onyx/m.ko", "sha256": "$sha", "status": "verified", "builtAt": {"date": "2026-01-01"}}
+              ]
+            }
+        """.trimIndent()
+        val catalog = LiveOcCatalog.parseCatalog(json)!!
+        val sorted = LiveOcCatalog.forDevice(catalog, "onyx")
+        assertEquals(listOf("ver", "exp", "dep"), sorted.map { it.id }, "verified 应首选，其后 experimental，最后 deprecated")
+        val match = LiveOcCatalog.match(catalog, "onyx", "k1")
+        assertEquals("ver", match.entry?.id, "内核精确匹配时应默认选中 verified 条目")
+    }
 }

@@ -134,12 +134,20 @@ object LiveOcCatalog {
         val supported: Boolean get() = entry != null
     }
 
-    /** 同机型所有条目，按状态（verified 优先于 deprecated）、时间、版本号从新到旧排序。 */
+    /** 状态优先级：verified 最先（首选），其次 experimental，deprecated 与其它置后。 */
+    private fun statusRank(status: String?): Int = when (status) {
+        "verified" -> 0
+        "experimental" -> 1
+        "deprecated" -> 2
+        else -> 3
+    }
+
+    /** 同机型所有条目：verified 优先于 experimental 优先于 deprecated，其后同时间/版本排序。 */
     fun forDevice(catalog: Catalog, device: String): List<Entry> =
         catalog.entries
             .filter { it.device.equals(device, ignoreCase = true) }
             .sortedWith(
-                compareByDescending<Entry> { it.status != "deprecated" }
+                compareBy<Entry> { statusRank(it.status) }
                     .thenByDescending { it.sortTimestamp }
                     .thenByDescending { it.moduleVersion?.parseVersion() ?: 0 }
                     .thenByDescending { it.id },

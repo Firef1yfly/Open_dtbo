@@ -114,4 +114,16 @@ class LiveOcFlowLogParserTest {
         assertTrue(p.stepEvents.isEmpty())
         assertFalse(p.needsUnlock)
     }
+
+    @Test
+    fun parsesPreDoneMarkerAsNonTerminal() {
+        val log = """
+            [STEP 6/13] killProcess(vendor.qti.hardware.display.composer-service) OK
+            [FLOW] PRE_DONE
+        """.trimIndent()
+        val p = LiveOcFlowLogParser.parse(log, expectedTotalSteps = 13)
+        assertTrue(p.preDone, "日志含 [FLOW] PRE_DONE 应标记 preDone")
+        assertNull(p.terminal, "PRE_DONE 不是终态")
+        assertEquals(6, p.displayStepIndex)
+    }
 }

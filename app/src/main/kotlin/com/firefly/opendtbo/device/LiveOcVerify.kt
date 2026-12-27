@@ -20,8 +20,27 @@ object LiveOcVerifyEvaluator {
     private val RENDER_RANGE = Regex("""render:\s*\(\s*[0-9.]+\s+([0-9.]+)""")
     private val FPS_CUR = Regex("""FPS\s+min:\s*[0-9.]+\s+max:\s*[0-9.]+\s+cur:\s*([0-9.]+)""")
 
-    fun fpsWithin(actual: Double, expected: Double, tolerance: Double): Boolean =
-        abs(actual - expected) <= tolerance + 1e-6
+    /**
+     * toleranceFps 语义（与 profile JSON 一致，为整数数组）：
+     * - 2 个及以上元素：取首尾（最小/最大）构成闭区间 [low, high]，读数落在区间内即通过；
+     * - 1 个元素：视为相对 expectFps 的对称容差（兼容旧 profile 的标量容差语义）；
+     * - 空数组：要求精确等于 expectFps。
+     * 任何情况下读数与 expectFps 相等都通过。
+     */
+    fun fpsWithin(actual: Double, expected: Double, toleranceFps: List<Int>): Boolean {
+        if (abs(actual - expected) <= 1e-6) return true
+        if (toleranceFps.size >= 2) {
+            val first = toleranceFps.first().toDouble()
+            val last = toleranceFps.last().toDouble()
+            val low = minOf(first, last)
+            val high = maxOf(first, last)
+            return actual >= low - 1e-6 && actual <= high + 1e-6
+        }
+        if (toleranceFps.size == 1) {
+            return abs(actual - expected) <= toleranceFps[0].toDouble() + 1e-6
+        }
+        return false
+    }
 
     fun formatFps(value: Double): String =
         if (value == value.toLong().toDouble()) value.toLong().toString()
@@ -30,12 +49,12 @@ object LiveOcVerifyEvaluator {
     private fun fpsEval(
         actual: Double?,
         expected: Double,
-        tolerance: Double,
+        toleranceFps: List<Int>,
         missingLabel: String = "not_found",
     ): VerifyEval = if (actual == null) {
         VerifyEval(false, formatFps(expected), missingLabel)
     } else {
-        VerifyEval(fpsWithin(actual, expected, tolerance), formatFps(expected), formatFps(actual))
+        VerifyEval(fpsWithin(actual, expected, toleranceFps), formatFps(expected), formatFps(actual))
     }
 
     /** /proc/modules 首字段精确匹配模块名。 */
@@ -67,14 +86,14 @@ object LiveOcVerifyEvaluator {
     }
 
     /** dumpsys SurfaceFlinger 的 activeMode vsyncRate。 */
-    fun activeModeFps(dump: String, expectFps: Double, toleranceFps: Double = 0.0): VerifyEval {
+    fun activeModeFps(dump: String, expectFps: Double, toleranceFps: List<Int> = emptyList()): VerifyEval {
         val value = ACTIVE_MODE_VSYNC.find(dump)?.groupValues?.get(1)?.toDoubleOrNull()
             ?: VSYNC_RATE.find(dump)?.groupValues?.get(1)?.toDoubleOrNull()
         return fpsEval(value, expectFps, toleranceFps)
     }
 
     /** dumpsys display 的 mDisplayModeSpecs render 区间上限（多个取最大）。 */
-    fun baseModeRenderFps(dump: String, expectFps: Double, toleranceFps: Double = 0.0): VerifyEval {
+    fun baseModeRenderFps(dump: String, expectFps: Double, toleranceFps: List<Int> = emptyList()): VerifyEval {
         val value = RENDER_RANGE.findAll(dump)
             .mapNotNull { it.groupValues[1].toDoubleOrNull() }
             .maxOrNull()
@@ -82,7 +101,7 @@ object LiveOcVerifyEvaluator {
     }
 
     /** dumpsys SurfaceFlinger 的 "FPS min:.. max:.. cur:.." 当前值。 */
-    fun surfaceflingerFpsCur(dump: String, expectFps: Double, toleranceFps: Double = 0.0): VerifyEval {
+    fun surfaceflingerFpsCur(dump: String, expectFps: Double, toleranceFps: List<Int> = emptyList()): VerifyEval {
         val value = FPS_CUR.find(dump)?.groupValues?.get(1)?.toDoubleOrNull()
         return fpsEval(value, expectFps, toleranceFps)
     }
@@ -95,7 +114,7 @@ object LiveOcVerifyEvaluator {
         xml: String,
         pattern: String,
         expectFps: Double,
-        toleranceFps: Double,
+        toleranceFps: List<Int> = emptyList(),
     ): VerifyEval {
         val regex = runCatching { Regex(pattern) }.getOrNull()
             ?: return VerifyEval(false, formatFps(expectFps), "invalid_pattern")

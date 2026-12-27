@@ -59,10 +59,10 @@ class LiveOcFlowScriptTest {
               { "type": "dmesgContains", "pattern": "OC136 IN-PLACE REWRITE" },
               { "type": "drmModesContain", "expect": "135vid" },
               { "type": "dumpsysDisplayContains", "expect": "DisplayModeRecord" },
-              { "type": "activeModeFps", "expectFps": 135, "toleranceFps": 2 },
+              { "type": "activeModeFps", "expectFps": 135, "toleranceFps": [120, 135] },
               { "type": "baseModeRenderFps", "expectFps": 120 },
               { "type": "surfaceflingerFpsCur", "expectFps": 135 },
-              { "type": "appText", "pattern": "当前刷新率 [0-9]+", "expectFps": 135, "toleranceFps": 2, "package": "com.hm.fps", "activity": ".MainActivity", "name": "fps" },
+              { "type": "appText", "pattern": "当前刷新率 [0-9]+", "expectFps": 135, "toleranceFps": [120, 135], "package": "com.hm.fps", "activity": ".MainActivity", "name": "fps" },
               { "type": "noCommandTransferFailed" },
               { "type": "failedModeCountNotGrowing" }
             ]
@@ -257,6 +257,104 @@ class LiveOcFlowScriptTest {
         val sparseProfile = LiveOcProfile.parse("""{"id":"p","steps":[{"op":"insmod"}]}""")
         val fallbackScript = LiveOcFlowScript.generate(entry, sparseProfile, "/data/local/tmp/entrymod.ko")
         assertTrue(fallbackScript.contains("\$INSMOD '/data/local/tmp/entrymod.ko' entry=1"))
+    }
+
+    @Test
+    fun killProcessStepIsNotGatedByAbortCheck() {
+        val script = generateFull()
+        val killLabel = script.indexOf("LABEL='killProcess(vendor.qti.hardware.display.composer-service)'")
+        val killCmd = script.indexOf("kill -TERM", killLabel)
+        assertTrue(killLabel >= 0 && killCmd > killLabel, "应有 killProcess 步骤")
+        // kill 是触发期风暴/黑屏的补救措施，前置不得插 check_abort，否则风暴误判会拦下补救。
+        val killBlock = script.substring(killLabel, killCmd)
+        assertTrue(!killBlock.contains("check_abort"), "killProcess 前不得有 check_abort")
+    }
+
+    @Test
+    fun waitUserSpaceRestartUsesLiteCheckAndRebaselines() {
+        val script = generateFull()
+        val waitLabel = script.indexOf("LABEL='waitUserSpaceRestart'")
+        assertTrue(waitLabel >= 0, "应有 waitUserSpaceRestart 步骤")
+        val waitEnd = script.indexOf("post-restart baseline reset", waitLabel)
+        assertTrue(waitEnd > waitLabel, "wait 后应重设基线")
+        val waitBlock = script.substring(waitLabel, waitEnd)
+        assertTrue(waitBlock.contains("check_abort lite"), "重启窗口内应使用 lite 检查（只查 CF）")
+        assertTrue(!waitBlock.contains(Regex("(?m)^\\s*check_abort$")), "重启窗口内不得用全量 check_abort")
+        // 重设基线后，后续增长检查以重启后快照为准
+        assertTrue(waitBlock.contains("FM_BASE="), "wait 后应重设 FM_BASE")
+        assertTrue(waitBlock.contains("CTF_BASE="), "wait 后应重设 CTF_BASE")
+    }
+
+    @Test
+    fun launchAppAndAppTextSkipWhenPackageNotInstalled() {
+        val script = generateFull()
+        // launchApp：包未安装时跳过并清空 TARGET_PKG（后续前台复查因此自动跳过）
+        assertTrue(script.contains("pm path 'com.hm.fps'"), "launchApp 应先探测包是否安装")
+        assertTrue(script.contains("SKIP reason=package_not_installed"), "包未安装应 SKIP 而非失败")
+        assertTrue(script.contains("TARGET_PKG=''"), "包未安装时应清空 TARGET_PKG")
+        // verify appText：同样探测，未安装跳过整项
+        val verifyStart = script.indexOf("LABEL='verify'")
+        assertTrue(verifyStart >= 0)
+        val verifySection = script.substring(verifyStart, script.indexOf("LABEL='keepAwake(false)'", verifyStart))
+        assertTrue(verifySection.contains("[VERIFY] appText SKIP"), "appText 未安装应 SKIP")
+        assertTrue(verifySection.contains("pm path 'com.hm.fps'"), "appText 应探测包安装")
+    }
+
+    @Test
+    fun segmentsSplitAtKillProcessWithGlobalNumbering() {
+        val profile = LiveOcProfile.parse(fullProfileJson())
+        val pre = LiveOcFlowScript.generate(entry, profile, "/data/local/tmp/oc136b.ko", LiveOcFlowScript.SEGMENT_PRE)
+        val post = LiveOcFlowScript.generate(entry, profile, "/data/local/tmp/oc136b.ko", LiveOcFlowScript.SEGMENT_POST)
+        // pre：含 insmod/触发/kill，不含 post 设置与验收；不以 SUCCESS 结尾、不清 stayon。
+        assertTrue(pre.contains("kill -TERM \$(pidof vendor.qti.hardware.display.composer-service)"))
+        assertTrue(pre.contains("[FLOW] PRE_DONE"))
+        assertFalse(pre.contains("settings put secure miui_refresh_rate"), "pre 段不得写 post 设置")
+        assertFalse(pre.contains("[VERIFY]"), "pre 段不得验收")
+        assertFalse(pre.contains("[FLOW] SUCCESS"), "pre 段不得宣布成功")
+        assertFalse(pre.contains("cleanup_keep_awake\nlogline"), "pre 段退出不得清 stayon")
+        // post：跳过 insmod 与触发，含 post 设置/验收/收尾清理；日志追加模式。
+        assertFalse(post.contains("insmod"), "post 段不得再 insmod")
+        assertFalse(post.contains("service call SurfaceFlinger 1035"), "post 段不得再触发 1035")
+        assertTrue(post.contains("settings put secure miui_refresh_rate"), "post 段应写 post 设置")
+        assertTrue(post.contains("[VERIFY]"), "post 段应验收")
+        assertTrue(post.contains("cleanup_keep_awake"), "post 段收尾应清 stayon")
+        assertTrue(post.contains("[FLOW] SUCCESS"))
+        // post 段不截断日志（追加），pre 段截断。
+        assertTrue(post.contains("if [ \"1\" != \"1\" ]; then : >"), "post 段不得截断日志")
+        // 全局步骤编号：pre 从 1 开始，post 从 kill 之后继续（kill 是第 7 步，post 首个步骤编号 9）。
+        assertTrue(pre.contains("STEP=1\n"), "pre 段首步编号应为 1")
+        assertTrue(post.contains("STEP=9\n"), "post 段首步应沿用全局编号 9")
+        // 两段共用同一 TOTAL（全 profile 步数：13 步）。
+        assertTrue(pre.contains("TOTAL=13"))
+        assertTrue(post.contains("TOTAL=13"))
+    }
+
+    @Test
+    fun fullSegmentKeepsLegacySingleScriptBehavior() {
+        val script = generateFull()
+        // 无 killProcess 的 profile 走全量单脚本（legacy 行为不变）。
+        val noKillProfile = LiveOcProfile.parse(
+            """{"id":"p","steps":[{"op":"requireAwakeUnlocked"},{"op":"insmod"},{"op":"verify"}],"verify":{"checks":[{"type":"moduleLoaded","module":"oc136b"}]}}""",
+        )
+        val full = LiveOcFlowScript.generate(entry, noKillProfile, "/data/local/tmp/oc136b.ko", LiveOcFlowScript.SEGMENT_POST)
+        // 无 killProcess 时 segment 参数被忽略，仍渲染全部步骤。
+        assertTrue(full.contains("LABEL='requireAwakeUnlocked'"))
+        assertTrue(full.contains("LABEL='insmod'"))
+        assertTrue(full.contains("[FLOW] SUCCESS"))
+    }
+
+    @Test
+    fun appTextNeverLaunchesAppAndSkipsWhenNotForeground() {
+        val script = generateFull()
+        val verifyStart = script.indexOf("LABEL='verify'")
+        assertTrue(verifyStart >= 0)
+        val verifySection = script.substring(verifyStart, script.indexOf("LABEL='keepAwake(false)'", verifyStart))
+        // appText 块：不主动拉起（无 am start/monkey），仅在前台已是目标包时读取。
+        assertTrue(verifySection.contains("is_foreground_pkg 'com.hm.fps'"))
+        assertTrue(verifySection.contains("not_foreground"))
+        assertTrue(verifySection.contains("package_not_installed"))
+        assertFalse(verifySection.contains("am start -n 'com.hm.fps/"), "appText 不得主动拉起目标 App")
+        assertFalse(verifySection.contains("monkey -p 'com.hm.fps'"), "appText 不得主动拉起目标 App")
     }
 
     @Test

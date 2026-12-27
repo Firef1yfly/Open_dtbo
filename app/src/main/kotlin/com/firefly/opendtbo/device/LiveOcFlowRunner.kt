@@ -33,6 +33,8 @@ data class FlowProgress(
     val terminalReason: String? = null,
     val abortReason: String? = null,
     val profileId: String? = null,
+    /** pre 段（到 killProcess 为止）已完成：日志出现 [FLOW] PRE_DONE。 */
+    val preDone: Boolean = false,
 ) {
     val lastEvent: FlowStepEvent? get() = stepEvents.lastOrNull()
     val failedStep: FlowStepEvent? get() = stepEvents.lastOrNull { it.status == "FAILED" }
@@ -61,6 +63,7 @@ object LiveOcFlowLogParser {
     private val FLOW_START = Regex("""\[FLOW\] START id=(\S+)\s+steps=(\d+)""")
     private val FLOW_FAILED = Regex("""\[FLOW\] FAILED(?:\s+reason=(.*))?$""")
     private val FLOW_ABORT = Regex("""\[ABORT\] reason=(.*)$""")
+    private val FLOW_PRE_DONE = Regex("""\[FLOW\] PRE_DONE""")
 
     fun parse(log: String, expectedTotalSteps: Int = 0): FlowProgress {
         val events = mutableListOf<FlowStepEvent>()
@@ -71,6 +74,7 @@ object LiveOcFlowLogParser {
         var terminalReason: String? = null
         var abortReason: String? = null
         var profileId: String? = null
+        var preDone = false
 
         for (rawLine in log.lineSequence()) {
             val line = rawLine.trimEnd()
@@ -134,6 +138,9 @@ object LiveOcFlowLogParser {
             if (line.contains("[UNLOCKED]")) {
                 needsUnlock = false
             }
+            if (FLOW_PRE_DONE.containsMatchIn(line)) {
+                preDone = true
+            }
         }
         return FlowProgress(
             totalSteps = total,
@@ -144,6 +151,7 @@ object LiveOcFlowLogParser {
             terminalReason = terminalReason,
             abortReason = abortReason,
             profileId = profileId,
+            preDone = preDone,
         )
     }
 }
@@ -153,6 +161,9 @@ object LiveOcFlowLogParser {
  * 进程被用户态重启杀死后，重开 App 读取 Prefs 中的 active 状态并继续读日志。
  */
 object LiveOcFlowRunner {
+    /** 流程阶段：full=单脚本；pre=pre 段执行中；pre_done=pre 段完成、等软重启；post=post 段执行中。 */
+    const val PHASE_PRE_DONE = "pre_done"
+
     private const val PREFS = "live_oc_flow_state"
     private const val KEY_ACTIVE = "active"
     private const val KEY_ENTRY_ID = "entry_id"
@@ -161,6 +172,9 @@ object LiveOcFlowRunner {
     private const val KEY_TOTAL_STEPS = "total_steps"
     private const val KEY_STARTED_AT = "started_at"
     private const val KEY_MODULE_NAME = "module_name"
+    private const val KEY_PHASE = "phase"
+    private const val KEY_PRE_PIDS = "pre_pids"
+    private const val KEY_POST_LAUNCHED = "post_launched"
 
     data class State(
         val active: Boolean = false,
@@ -170,6 +184,11 @@ object LiveOcFlowRunner {
         val totalSteps: Int = 0,
         val startedAt: Long = 0L,
         val moduleName: String = "",
+        /** full=单脚本；pre=仅 pre 段；pre_done=pre 段完成待软重启；post=post 段进行中。 */
+        val phase: String = LiveOcFlowScript.SEGMENT_FULL,
+        /** pre 段启动前观察进程的 PID 快照，用于检测用户态软重启是否完成。 */
+        val prePids: String = "",
+        val postLaunched: Boolean = false,
     )
 
     fun loadState(context: Context): State? {
@@ -184,6 +203,10 @@ object LiveOcFlowRunner {
             totalSteps = prefs.getInt(KEY_TOTAL_STEPS, 0),
             startedAt = startedAt,
             moduleName = prefs.getString(KEY_MODULE_NAME, "").orEmpty(),
+            phase = prefs.getString(KEY_PHASE, LiveOcFlowScript.SEGMENT_FULL).orEmpty()
+                .ifBlank { LiveOcFlowScript.SEGMENT_FULL },
+            prePids = prefs.getString(KEY_PRE_PIDS, "").orEmpty(),
+            postLaunched = prefs.getBoolean(KEY_POST_LAUNCHED, false),
         )
     }
 
@@ -196,6 +219,9 @@ object LiveOcFlowRunner {
             .putInt(KEY_TOTAL_STEPS, state.totalSteps)
             .putLong(KEY_STARTED_AT, state.startedAt)
             .putString(KEY_MODULE_NAME, state.moduleName)
+            .putString(KEY_PHASE, state.phase)
+            .putString(KEY_PRE_PIDS, state.prePids)
+            .putBoolean(KEY_POST_LAUNCHED, state.postLaunched)
             .apply()
     }
 
@@ -222,9 +248,12 @@ object LiveOcFlowRunner {
     /**
      * 以脱离 App 进程的方式启动脚本：nohup + 重定向 stdin/stdout/stderr，后台执行。
      * 外层已经是 su root shell；脚本自身写日志文件，不依赖 App 协程存活。
+     *
+     * @param appendLog post 段复用同一日志文件（追加），pre 段会先清空。
      */
-    fun launchDetached(): Result<Unit> = runCatching {
-        val command = "rm -f ${LiveOcFlowScript.LOG_PATH} ${LiveOcFlowScript.PID_PATH}; " +
+    fun launchDetached(appendLog: Boolean = false): Result<Unit> = runCatching {
+        val rmLog = if (appendLog) "" else "rm -f ${LiveOcFlowScript.LOG_PATH}; "
+        val command = "$rmLog rm -f ${LiveOcFlowScript.PID_PATH}; " +
             "nohup sh ${LiveOcFlowScript.SCRIPT_PATH} </dev/null >/dev/null 2>&1 &"
         val result = DeviceInfoCollector.suDetailed(command)
         if (!result.succeeded) {
@@ -233,6 +262,34 @@ object LiveOcFlowRunner {
             )
         }
     }
+
+    /** 快照软重启观察进程的当前 PID（zygote64/system_server/surfaceflinger/composer-service）。 */
+    fun snapshotWatchPids(): String = runCatching {
+        DeviceInfoCollector.su(
+            "pidof", "zygote64", "system_server", "surfaceflinger",
+            "vendor.qti.hardware.display.composer-service",
+        ).trim()
+    }.getOrDefault("")
+
+    /** 当前观察进程 PID 快照是否与给定快照不同（不同＝用户态软重启已发生）。 */
+    fun userSpaceRestarted(before: String): Boolean {
+        if (before.isBlank()) return false
+        val now = snapshotWatchPids()
+        return now.isNotBlank() && now != before
+    }
+
+    /** root 侧流程脚本进程是否还活着（ps 查脚本路径）。 */
+    fun isScriptAlive(): Boolean = runCatching {
+        val out = DeviceInfoCollector.su("ps", "-A")
+        out.lineSequence().any { it.contains(LiveOcFlowScript.SCRIPT_PATH) && !it.contains("grep") }
+    }.getOrDefault(false)
+
+    /**
+     * 脚本死亡判定：无终态且脚本进程已退出。
+     * 注意 pre_done 之后、post 启动前脚本本就退出（设计如此），该状态不由此函数判定。
+     */
+    internal fun shouldMarkScriptDied(hasTerminal: Boolean, scriptAlive: Boolean): Boolean =
+        !hasTerminal && !scriptAlive
 
     /** 读取流程日志：优先直接读文件，不可读时经 root tail 回退。 */
     fun readLog(): String {

@@ -61,7 +61,7 @@ data class LiveOcVerifyCheck(
     @SerialName("pattern") val pattern: String? = null,
     @SerialName("expect") val expect: String? = null,
     @SerialName("expectFps") val expectFps: Double? = null,
-    @SerialName("toleranceFps") val toleranceFps: Double? = null,
+    @SerialName("toleranceFps") val toleranceFps: List<Int> = emptyList(),
     @SerialName("package") val packageName: String? = null,
     @SerialName("activity") val activity: String? = null,
     @SerialName("name") val name: String? = null,

@@ -54,10 +54,10 @@ class LiveOcProfileTest {
               { "type": "dmesgContains", "pattern": "OC136 IN-PLACE REWRITE" },
               { "type": "drmModesContain", "expect": "135vid" },
               { "type": "dumpsysDisplayContains", "expect": "DisplayModeRecord" },
-              { "type": "activeModeFps", "expectFps": 135, "toleranceFps": 2 },
+              { "type": "activeModeFps", "expectFps": 135, "toleranceFps": [120, 135] },
               { "type": "baseModeRenderFps", "expectFps": 120 },
               { "type": "surfaceflingerFpsCur", "expectFps": 135 },
-              { "type": "appText", "pattern": "当前刷新率 [0-9]+", "expectFps": 135, "toleranceFps": 2, "package": "com.hm.fps", "activity": ".MainActivity", "name": "fps" },
+              { "type": "appText", "pattern": "当前刷新率 [0-9]+", "expectFps": 135, "toleranceFps": [120, 135], "package": "com.hm.fps", "activity": ".MainActivity", "name": "fps" },
               { "type": "noCommandTransferFailed" },
               { "type": "failedModeCountNotGrowing" }
             ]
@@ -103,7 +103,7 @@ class LiveOcProfileTest {
         assertEquals("appText", profile.verify.checks[7].type)
         assertEquals("com.hm.fps", profile.verify.checks[7].packageName)
         assertEquals(".MainActivity", profile.verify.checks[7].activity)
-        assertEquals(2.0, profile.verify.checks[7].toleranceFps)
+        assertEquals(listOf(120, 135), profile.verify.checks[7].toleranceFps)
         assertTrue(profile.restore.rmmod)
         assertTrue(profile.restore.restoreSettings)
         assertTrue(profile.restore.rebootRequired)
@@ -137,6 +137,36 @@ class LiveOcProfileTest {
         assertEquals(5, step.timeoutSec)
         assertTrue(step.args.isEmpty())
         assertTrue(step.watch.isEmpty())
+    }
+
+    @Test
+    fun parsesRealAppTextCheckWithToleranceFpsArray() {
+        // 取自 KO 仓库已发布 profile（profiles/onyx-135hz-v3.0.json）中触发解析报错的 appText check 片段。
+        val raw = """
+            {
+              "schemaVersion": 1,
+              "id": "onyx-135hz-v3.0",
+              "verify": {
+                "checks": [
+                  { "type": "appText", "pattern": "当前刷新率[:：]? *[0-9]+", "expectFps": 135, "toleranceFps": [120, 135], "package": "com.hm.fps", "activity": ".MainActivity", "name": "fps" }
+                ]
+              }
+            }
+        """.trimIndent()
+        val check = LiveOcProfile.parse(raw).verify.checks.single()
+        assertEquals("appText", check.type)
+        assertEquals(135.0, check.expectFps)
+        assertEquals(listOf(120, 135), check.toleranceFps)
+
+        val xml125 = """<node text="当前刷新率: 125" />"""
+        val xml135 = """<node text="当前刷新率: 135" />"""
+        val xml120 = """<node text="当前刷新率: 120" />"""
+        val xml110 = """<node text="当前刷新率: 110" />"""
+        val pattern = check.pattern!!
+        assertTrue(LiveOcVerifyEvaluator.appText(xml135, pattern, 135.0, check.toleranceFps).passed)
+        assertTrue(LiveOcVerifyEvaluator.appText(xml120, pattern, 135.0, check.toleranceFps).passed)
+        assertTrue(LiveOcVerifyEvaluator.appText(xml125, pattern, 135.0, check.toleranceFps).passed)
+        assertFalse(LiveOcVerifyEvaluator.appText(xml110, pattern, 135.0, check.toleranceFps).passed)
     }
 
     @Test

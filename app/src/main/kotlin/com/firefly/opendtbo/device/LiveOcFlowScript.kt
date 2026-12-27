@@ -20,6 +20,11 @@ object LiveOcFlowScript {
     const val ABORT_DMESG_PATH = "/data/local/tmp/opendtbo_oc_abort_dmesg.txt"
     const val UNLOCK_TIMEOUT_SEC = 180
 
+    /** 流程分段：kill HWC 会触发用户态软重启并杀死 root 侧脚本，pre/post 各为独立脚本。 */
+    const val SEGMENT_FULL = "full"
+    const val SEGMENT_PRE = "pre"
+    const val SEGMENT_POST = "post"
+
     private val SAFE_TOKEN = Regex("^[A-Za-z0-9_./=:-]+$")
     private val SAFE_SETTING = Regex("^[A-Za-z0-9_.-]+$")
     private val SAFE_MODULE = Regex("^[A-Za-z0-9_.-]+$")
@@ -92,36 +97,83 @@ object LiveOcFlowScript {
         if (value == value.toLong().toDouble()) value.toLong().toString()
         else String.format(Locale.US, "%.3f", value).trimEnd('0').trimEnd('.')
 
-    private fun toleranceCents(toleranceFps: Double?): Int =
-        ((toleranceFps ?: 0.0) * 100.0).roundToInt().coerceAtLeast(0)
+    /**
+     * 把 toleranceFps 换算成 shell 侧 fps_ok 使用的闭区间（单位 0.01fps，整数）：
+     * 2 个及以上元素按首尾取值作为区间并纳入 expectFps；1 个元素为相对 expectFps 的对称容差；
+     * 空数组为精确匹配。返回值格式为 "lowCents highCents"，与 LiveOcVerifyEvaluator.fpsWithin 同构。
+     */
+    private fun fpsBoundsCents(expectFps: Double, toleranceFps: List<Int>): String {
+        val expectCents = (expectFps * 100.0).roundToInt()
+        val low: Int
+        val high: Int
+        if (toleranceFps.size >= 2) {
+            val first = toleranceFps.first() * 100
+            val last = toleranceFps.last() * 100
+            low = minOf(minOf(first, last), expectCents)
+            high = maxOf(maxOf(first, last), expectCents)
+        } else if (toleranceFps.size == 1) {
+            val tol = (toleranceFps[0] * 100).coerceAtLeast(0)
+            low = expectCents - tol
+            high = expectCents + tol
+        } else {
+            low = expectCents
+            high = expectCents
+        }
+        return "$low $high"
+    }
 
     /**
      * 把 profile 渲染成完整 shell 脚本。
      *
      * @param stagedRemote App 已通过 stageKo 推送到 /data/local/tmp/<moduleName>.ko 的路径。
+     * @param segment full=单脚本（profile 无 killProcess 时）；pre=到 killProcess 为止；
+     *   post=软重启完成后的剩余步骤（跳过 waitUserSpaceRestart，由 App 侧检测重启完成）。
      */
     fun generate(
         entry: LiveOcCatalog.Entry,
         profile: LiveOcProfile,
         stagedRemote: String,
+        segment: String = SEGMENT_FULL,
     ): String {
         require(SAFE_TOKEN.matches(stagedRemote)) { "模块路径不合法" }
         val moduleName = profile.effectiveModuleName(entry)
         val insmodParams = profile.effectiveInsmodParams(entry)
         validateInsmod(moduleName, insmodParams, stagedRemote)
         val total = profile.steps.size
+        val killIdx = profile.steps.indexOfFirst { it.op == "killProcess" }
+        val waitIdx = profile.steps.indices.firstOrNull {
+            it > killIdx && profile.steps[it].op == "waitUserSpaceRestart"
+        } ?: -1
+        // 分段仅对含 killProcess 的 profile 生效；否则保持单脚本全量渲染。
+        val segmented = segment != SEGMENT_FULL && killIdx >= 0
+        val indexed: List<Pair<Int, LiveOcProfileStep>> = when {
+            !segmented -> profile.steps.mapIndexed { i, s -> i to s }
+            segment == SEGMENT_PRE -> (0..killIdx).map { it to profile.steps[it] }
+            else -> {
+                val start = if (waitIdx > killIdx) waitIdx + 1 else killIdx + 1
+                (start until profile.steps.size).map { it to profile.steps[it] }
+            }
+        }
+        val appendMode = segmented && segment == SEGMENT_POST
+        val preSegment = segmented && segment == SEGMENT_PRE
+        // post 段开始时 keepAwake(true) 的副作用仍在（pre 段已写 stayon），初始化置 1 以便收尾清理。
+        val keepAwakeInit = if (segmented && segment == SEGMENT_POST &&
+            profile.steps.any { it.op == "keepAwake" && it.enable }
+        ) 1 else 0
 
         val sb = StringBuilder()
-        sb.append(header(total, profile))
+        sb.append(header(total, profile, appendMode, preSegment, keepAwakeInit))
         sb.append(commonHelpers())
         sb.append(checkAbortFunction())
-        sb.append("logline \"[FLOW] START id=${safeId(profile.id)} steps=§TOTAL\"\n")
+        sb.append(
+            "logline \"[FLOW] START id=${safeId(profile.id)} steps=§TOTAL segment=${safeId(segment)}\"\n",
+        )
         var previousImmediately = false
-        profile.steps.forEachIndexed { index, step ->
+        indexed.forEach { (idx, step) ->
             sb.append(
                 renderStep(
                     step = step,
-                    index = index + 1,
+                    index = idx + 1,
                     total = total,
                     profile = profile,
                     entry = entry,
@@ -133,18 +185,30 @@ object LiveOcFlowScript {
             )
             previousImmediately = step.op == "killProcess" && step.immediately
         }
-        // 收尾兜底：无论 profile 是否显式写了 keepAwake(false)，成功退出前都不得保持亮屏。
-        sb.append("cleanup_keep_awake\n")
-        sb.append("logline \"[FLOW] SUCCESS\"\n")
+        if (preSegment) {
+            // pre 段以 kill 结束：软重启随即发生，脚本自身不宣布成功、不清理 stayon，
+            // 由 post 段收尾；App 侧轮询日志发现 [FLOW] PRE_DONE 后检测软重启完成并启动 post 段。
+            sb.append("logline \"[FLOW] PRE_DONE\"\n")
+        } else {
+            // 收尾兜底：无论 profile 是否显式写了 keepAwake(false)，成功退出前都不得保持亮屏。
+            sb.append("cleanup_keep_awake\n")
+            sb.append("logline \"[FLOW] SUCCESS\"\n")
+        }
         return sb.toString().replace('§', '$')
     }
 
-    private fun header(total: Int, profile: LiveOcProfile): String = """
+    private fun header(
+        total: Int,
+        profile: LiveOcProfile,
+        appendMode: Boolean,
+        preSegment: Boolean,
+        keepAwakeInit: Int,
+    ): String = """
         #!/system/bin/sh
         LOG=${shQuote(LOG_PATH)}
         PID=${shQuote(PID_PATH)}
         ABORT_DMESG=${shQuote(ABORT_DMESG_PATH)}
-        : > "§LOG"
+        if [ "${if (appendMode) 1 else 0}" != "1" ]; then : > "§LOG"; fi
         chmod 644 "§LOG" 2>/dev/null
         exec >> "§LOG" 2>&1
         echo §§ > "§PID" 2>/dev/null
@@ -152,7 +216,7 @@ object LiveOcFlowScript {
         TOTAL=$total
         STEP=0
         LABEL='init'
-        KEEP_AWAKE_ACTIVE=0
+        KEEP_AWAKE_ACTIVE=$keepAwakeInit
         TARGET_PKG=''
         CTF_GROWTH=0
         logline() { echo "[§(date '+%H:%M:%S')] §*"; }
@@ -169,8 +233,13 @@ object LiveOcFlowScript {
             KEEP_AWAKE_ACTIVE=0
           fi
         }
-        trap cleanup_keep_awake EXIT
-        trap 'cleanup_keep_awake; exit 143' INT TERM
+        if [ "${if (preSegment) 1 else 0}" != "1" ]; then
+          trap cleanup_keep_awake EXIT
+          trap 'cleanup_keep_awake; exit 143' INT TERM
+        else
+          # pre 段退出（PRE_DONE 或失败）不得清 stayon：流程跨脚本，post 段仍需亮屏。
+          trap 'exit 143' INT TERM
+        fi
         abort() {
           reason="§1"
           logline "[ABORT] reason=§reason"
@@ -230,11 +299,9 @@ object LiveOcFlowScript {
         }
         fps_ok() {
           a=§(fps_cents "§1")
-          e=§(fps_cents "§2")
-          t="§3"
-          d=§(( a - e ))
-          [ "§d" -lt 0 ] && d=§(( -d ))
-          [ "§d" -le "§t" ]
+          lo="§2"
+          hi="§3"
+          [ "§a" -ge "§lo" ] && [ "§a" -le "§hi" ]
         }
     """.trimIndent() + "\n"
 
@@ -245,15 +312,21 @@ object LiveOcFlowScript {
         [ -z "§FM_BASE" ] && FM_BASE=0
         CTF_LAST=§CTF_BASE
         FM_LAST=§FM_BASE
+        # lite 模式：重启窗口（kill HWC → 用户态软重启完成）专用，只查 CF。
+        # 触发期的 find_mode 增长是预期内瞬态、kill 正是其补救；重启窗口内背光/唤醒态不可靠，
+        # 全量检查会误判 black_screen/find_mode_storm 而把补救流程自己中止掉。
         check_abort() {
-          bl=§(cat /sys/class/leds/lcd-backlight/brightness 2>/dev/null)
-          wake=§(dumpsys power 2>/dev/null | grep -o 'mWakefulness=[A-Za-z]*' | head -n1)
-          if [ "§bl" = "0" ] && [ "§wake" = "mWakefulness=Awake" ]; then
-            sleep 2
-            bl2=§(cat /sys/class/leds/lcd-backlight/brightness 2>/dev/null)
-            wake2=§(dumpsys power 2>/dev/null | grep -o 'mWakefulness=[A-Za-z]*' | head -n1)
-            if [ "§bl2" = "0" ] && [ "§wake2" = "mWakefulness=Awake" ]; then
-              abort black_screen
+          lite="§1"
+          if [ "§lite" != "lite" ]; then
+            bl=§(cat /sys/class/leds/lcd-backlight/brightness 2>/dev/null)
+            wake=§(dumpsys power 2>/dev/null | grep -o 'mWakefulness=[A-Za-z]*' | head -n1)
+            if [ "§bl" = "0" ] && [ "§wake" = "mWakefulness=Awake" ]; then
+              sleep 2
+              bl2=§(cat /sys/class/leds/lcd-backlight/brightness 2>/dev/null)
+              wake2=§(dumpsys power 2>/dev/null | grep -o 'mWakefulness=[A-Za-z]*' | head -n1)
+              if [ "§bl2" = "0" ] && [ "§wake2" = "mWakefulness=Awake" ]; then
+                abort black_screen
+              fi
             fi
           fi
           ctf=§(dmesg 2>/dev/null | grep -c 'Command transfer failed')
@@ -277,15 +350,17 @@ object LiveOcFlowScript {
           else
             CTF_GROWTH=0
           fi
-          fm=§(dmesg 2>/dev/null | grep -c 'failed to find mode')
-          [ -z "§fm" ] && fm=0
-          if [ "§fm" -lt "§FM_LAST" ]; then
-            FM_LAST=§fm
-          elif [ §(( fm - FM_LAST )) -gt 2 ]; then
-            FM_LAST=§fm
-            abort find_mode_storm
-          else
-            FM_LAST=§fm
+          if [ "§lite" != "lite" ]; then
+            fm=§(dmesg 2>/dev/null | grep -c 'failed to find mode')
+            [ -z "§fm" ] && fm=0
+            if [ "§fm" -lt "§FM_LAST" ]; then
+              FM_LAST=§fm
+            elif [ §(( fm - FM_LAST )) -gt 2 ]; then
+              FM_LAST=§fm
+              abort find_mode_storm
+            else
+              FM_LAST=§fm
+            fi
           fi
         }
     """.trimIndent() + "\n"
@@ -320,7 +395,8 @@ object LiveOcFlowScript {
             append("STEP=$index\n")
             append("LABEL=${shQuote(label)}\n")
             append("logline \"[STEP \$STEP/\$TOTAL] \$LABEL START\"\n")
-            if (!previousImmediately) append("check_abort\n")
+            // killProcess 是触发期风暴/黑屏的补救措施，必须无条件执行，不得被前置检查拦下。
+            if (!previousImmediately && step.op != "killProcess") append("check_abort\n")
             append(body)
             append("step_ok\n")
         }
@@ -399,20 +475,27 @@ object LiveOcFlowScript {
         val act = step.activity.trim()
         require(SAFE_PACKAGE.matches(pkg)) { "launchApp 包名不合法" }
         require(SAFE_ACTIVITY.matches(act)) { "launchApp Activity 不合法" }
+        // 跨机型兼容：检测设备不一定装有 fps 检测软件，未安装时跳过（清空 TARGET_PKG，
+        // 后续 applySettings 的前台复查因此自动跳过），不判失败。
         return """
-            TARGET_PKG=${shQuote(pkg)}
-            am start -n ${shQuote("$pkg/$act")} >/dev/null 2>&1 || true
-            launch_start=§(date +%s)
-            while :; do
-              if is_foreground_pkg "§TARGET_PKG"; then
-                break
-              fi
-              check_abort
-              if [ §(( §(date +%s) - launch_start )) -ge 15 ]; then
-                step_fail "启动应用后前台未切换到 $pkg"
-              fi
-              sleep 1
-            done
+            if [ -z "§(pm path ${shQuote(pkg)} 2>/dev/null)" ]; then
+              TARGET_PKG=''
+              logline "[STEP §STEP/§TOTAL] §LABEL SKIP reason=package_not_installed"
+            else
+              TARGET_PKG=${shQuote(pkg)}
+              am start -n ${shQuote("$pkg/$act")} >/dev/null 2>&1 || true
+              launch_start=§(date +%s)
+              while :; do
+                if is_foreground_pkg "§TARGET_PKG"; then
+                  break
+                fi
+                check_abort
+                if [ §(( §(date +%s) - launch_start )) -ge 15 ]; then
+                  step_fail "启动应用后前台未切换到 $pkg"
+                fi
+                sleep 1
+              done
+            fi
         """.trimIndent() + "\n"
     }
 
@@ -475,12 +558,17 @@ object LiveOcFlowScript {
                 append("  if [ -z \"§n\" ] || [ \"§n\" = \"§W_$i\" ]; then changed=0; fi\n")
             }
             append("  [ \"§changed\" = \"1\" ] && break\n")
-            append("  check_abort\n")
+            append("  check_abort lite\n")
             append("  if [ §(( §(date +%s) - wait_start )) -ge $maxSec ]; then\n")
             append("    step_fail \"等待用户态重启超时（${maxSec}s）\"\n")
             append("  fi\n")
             append("  sleep 1\n")
             append("done\n")
+            // 软重启后重设风暴/CF 基线：重启窗口前的触发期增长是预期瞬态，
+            // 后续步骤与 verify 的 failedModeCountNotGrowing 都以重启后快照为准。
+            append("CTF_BASE=§(dmesg 2>/dev/null | grep -c 'Command transfer failed'); [ -z \"§CTF_BASE\" ] && CTF_BASE=0; CTF_LAST=§CTF_BASE\n")
+            append("FM_BASE=§(dmesg 2>/dev/null | grep -c 'failed to find mode'); [ -z \"§FM_BASE\" ] && FM_BASE=0; FM_LAST=§FM_BASE\n")
+            append("logline \"[STEP \$STEP/\$TOTAL] post-restart baseline reset FM=§FM_BASE CTF=§CTF_BASE\"\n")
         }
     }
 
@@ -594,7 +682,7 @@ object LiveOcFlowScript {
         "activeModeFps" -> {
             val expect = check.expectFps
                 ?: throw IllegalArgumentException("activeModeFps 缺少 expectFps")
-            val tol = toleranceCents(check.toleranceFps)
+            val bounds = fpsBoundsCents(expect, check.toleranceFps)
             val expected = fpsLiteral(expect)
             """
             SF_DUMP=§(dumpsys SurfaceFlinger 2>/dev/null)
@@ -603,7 +691,7 @@ object LiveOcFlowScript {
             if [ -z "§ACT_FPS" ]; then
               ACT_FPS=§(echo "§SF_DUMP" | grep -oE 'vsyncRate=[0-9]+(\.[0-9]+)?' | head -n1 | cut -d= -f2)
             fi
-            if [ -n "§ACT_FPS" ] && fps_ok "§ACT_FPS" $expected $tol; then
+            if [ -n "§ACT_FPS" ] && fps_ok "§ACT_FPS" $bounds; then
               logline "[VERIFY] activeModeFps PASS expect=$expected actual=§ACT_FPS"
             else
               VFAIL=1
@@ -615,11 +703,11 @@ object LiveOcFlowScript {
         "baseModeRenderFps" -> {
             val expect = check.expectFps
                 ?: throw IllegalArgumentException("baseModeRenderFps 缺少 expectFps")
-            val tol = toleranceCents(check.toleranceFps)
+            val bounds = fpsBoundsCents(expect, check.toleranceFps)
             val expected = fpsLiteral(expect)
             """
             BASE_FPS=§(dumpsys display 2>/dev/null | grep -oE 'render:[[:space:]]*\([^)]*\)' | sed -E 's/.*render:[[:space:]]*\([^0-9]*([0-9.]+)[[:space:]]+([0-9.]+).*/\2/' | grep -E '^[0-9.]+§' | sort -n | tail -n1)
-            if [ -n "§BASE_FPS" ] && fps_ok "§BASE_FPS" $expected $tol; then
+            if [ -n "§BASE_FPS" ] && fps_ok "§BASE_FPS" $bounds; then
               logline "[VERIFY] baseModeRenderFps PASS expect=$expected actual=§BASE_FPS"
             else
               VFAIL=1
@@ -631,11 +719,11 @@ object LiveOcFlowScript {
         "surfaceflingerFpsCur" -> {
             val expect = check.expectFps
                 ?: throw IllegalArgumentException("surfaceflingerFpsCur 缺少 expectFps")
-            val tol = toleranceCents(check.toleranceFps)
+            val bounds = fpsBoundsCents(expect, check.toleranceFps)
             val expected = fpsLiteral(expect)
             """
             CUR_FPS=§(dumpsys SurfaceFlinger 2>/dev/null | grep -oE 'FPS[[:space:]]+min:[[:space:]]*[0-9.]+[[:space:]]+max:[[:space:]]*[0-9.]+[[:space:]]+cur:[[:space:]]*[0-9.]+' | head -n1 | sed -E 's/.*cur:[[:space:]]*([0-9.]+).*/\1/')
-            if [ -n "§CUR_FPS" ] && fps_ok "§CUR_FPS" $expected $tol; then
+            if [ -n "§CUR_FPS" ] && fps_ok "§CUR_FPS" $bounds; then
               logline "[VERIFY] surfaceflingerFpsCur PASS expect=$expected actual=§CUR_FPS"
             else
               VFAIL=1
@@ -650,7 +738,7 @@ object LiveOcFlowScript {
             validatePattern(pattern)
             val expect = check.expectFps
                 ?: throw IllegalArgumentException("appText 缺少 expectFps")
-            val tol = toleranceCents(check.toleranceFps)
+            val bounds = fpsBoundsCents(expect, check.toleranceFps)
             val expected = fpsLiteral(expect)
             val name = (check.name?.takeIf { it.isNotBlank() } ?: "opendtbo_verify")
                 .filter { it.isLetterOrDigit() || it == '_' || it == '-' }
@@ -659,29 +747,42 @@ object LiveOcFlowScript {
             val act = check.activity?.trim().orEmpty()
             if (pkg.isNotEmpty()) require(SAFE_PACKAGE.matches(pkg)) { "appText 包名不合法" }
             if (act.isNotEmpty()) require(SAFE_ACTIVITY.matches(act)) { "appText Activity 不合法" }
-            buildString {
-                if (pkg.isNotEmpty()) {
-                    if (act.isNotEmpty()) {
-                        append("am start -n ${shQuote("$pkg/$act")} >/dev/null 2>&1 || true\n")
-                    } else {
-                        append("monkey -p ${shQuote(pkg)} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true\n")
-                    }
-                    append("sleep 1\n")
-                }
+           buildString {
                 append("PAT=${shQuote(pattern)}\n")
                 append("APP_XML=\"/sdcard/$name.xml\"\n")
                 append("rm -f \"§APP_XML\" 2>/dev/null\n")
-                append("uiautomator dump \"§APP_XML\" >/dev/null 2>&1\n")
-                append("APP_LINE=§(grep -E \"§PAT\" \"§APP_XML\" 2>/dev/null | head -n1)\n")
-                append("APP_MATCH=§(echo \"§APP_LINE\" | grep -oE \"§PAT\" | head -n1)\n")
-                append("APP_NUM=§(echo \"§APP_MATCH\" | grep -oE '[0-9]+(\\.[0-9]+)?' | head -n1)\n")
-                append("if [ -z \"§APP_NUM\" ]; then APP_NUM=§(echo \"§APP_LINE\" | grep -oE '[0-9]+(\\.[0-9]+)?' | head -n1); fi\n")
-                append("if [ -n \"§APP_NUM\" ] && fps_ok \"§APP_NUM\" $expected $tol; then\n")
-                append("  logline \"[VERIFY] appText PASS expect=$expected actual=§APP_NUM\"\n")
-                append("else\n")
-                append("  VFAIL=1\n")
-                append("  logline \"[VERIFY] appText FAIL expect=$expected actual=§{APP_NUM:-not_found}\"\n")
-                append("fi\n")
+                if (pkg.isNotEmpty()) {
+                    // 不擅自跳转：仅在目标包已安装且已在前台时读取；未安装或未在前台均 SKIP，绝不主动拉起。
+                    append("if [ -z \"§(pm path ${shQuote(pkg)} 2>/dev/null)\" ]; then\n")
+                    append("  logline \"[VERIFY] appText SKIP expect=$expected reason=package_not_installed\"\n")
+                    append("elif ! is_foreground_pkg ${shQuote(pkg)}; then\n")
+                    append("  logline \"[VERIFY] appText SKIP expect=$expected reason=not_foreground\"\n")
+                    append("else\n")
+                    append("  uiautomator dump \"§APP_XML\" >/dev/null 2>&1\n")
+                    append("  APP_LINE=§(grep -E \"§PAT\" \"§APP_XML\" 2>/dev/null | head -n1)\n")
+                    append("  APP_MATCH=§(echo \"§APP_LINE\" | grep -oE \"§PAT\" | head -n1)\n")
+                    append("  APP_NUM=§(echo \"§APP_MATCH\" | grep -oE '[0-9]+(\\.[0-9]+)?' | head -n1)\n")
+                    append("  if [ -z \"§APP_NUM\" ]; then APP_NUM=§(echo \"§APP_LINE\" | grep -oE '[0-9]+(\\.[0-9]+)?' | head -n1); fi\n")
+                    append("  if [ -n \"§APP_NUM\" ] && fps_ok \"§APP_NUM\" $bounds; then\n")
+                    append("    logline \"[VERIFY] appText PASS expect=$expected actual=§APP_NUM\"\n")
+                    append("  else\n")
+                    append("    VFAIL=1\n")
+                    append("    logline \"[VERIFY] appText FAIL expect=$expected actual=§{APP_NUM:-not_found}\"\n")
+                    append("  fi\n")
+                    append("fi\n")
+                } else {
+                    append("uiautomator dump \"§APP_XML\" >/dev/null 2>&1\n")
+                    append("APP_LINE=§(grep -E \"§PAT\" \"§APP_XML\" 2>/dev/null | head -n1)\n")
+                    append("APP_MATCH=§(echo \"§APP_LINE\" | grep -oE \"§PAT\" | head -n1)\n")
+                    append("APP_NUM=§(echo \"§APP_MATCH\" | grep -oE '[0-9]+(\\.[0-9]+)?' | head -n1)\n")
+                    append("if [ -z \"§APP_NUM\" ]; then APP_NUM=§(echo \"§APP_LINE\" | grep -oE '[0-9]+(\\.[0-9]+)?' | head -n1); fi\n")
+                    append("if [ -n \"§APP_NUM\" ] && fps_ok \"§APP_NUM\" $bounds; then\n")
+                    append("  logline \"[VERIFY] appText PASS expect=$expected actual=§APP_NUM\"\n")
+                    append("else\n")
+                    append("  VFAIL=1\n")
+                    append("  logline \"[VERIFY] appText FAIL expect=$expected actual=§{APP_NUM:-not_found}\"\n")
+                    append("fi\n")
+                }
             }
         }
 
