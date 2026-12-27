@@ -300,7 +300,8 @@ fun LiveOcPage(
                     LiveOcController.triggerSourceModeSet().getOrThrow()
                     if (entry.settings.isNotEmpty()) {
                         stage("正在应用刷新率设置…")
-                        LiveOcController.applySettings(entry.settings).getOrThrow()
+                        // 成功配方只写一次 settings；repeats 默认 5 是旧防抖逻辑（多写 24 条 + 多等 4s）。
+                        LiveOcController.applySettings(entry.settings, repeats = 1).getOrThrow()
                     }
                     // 改写完成后重启 HWC，使其重新枚举含目标 vid 的 DRM 模式列表。
                     // 用户态重启可能杀死 App 进程，等待与补写设置放在独立 root shell 内。
