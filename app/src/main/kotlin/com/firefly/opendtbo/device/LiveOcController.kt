@@ -724,13 +724,17 @@ object LiveOcController {
         // 依据：锁竞争导致失败必须能区分于脚本本身失败，便于诊断并发双杀风险。
         // mkdir 兜底锁冲突显式返回 71；flock 路径（无论 -w 等待后超时还是瞬间忙）返回 1，
         // 仅在 flock 路径下把 exit 1 映射为锁忙，避免把 mkdir 兜底分支中脚本自身的 exit 1 误判为锁忙。
-        // 锁忙时附带现场进程快照（flock/脚本持有者），便于定位持锁方。
-        val holder = DeviceInfoCollector.su("ps", "-A", "-o", "PID,CMD")
-            .lineSequence()
-            .filter { it.contains("flock") || it.contains(HWC_LOCK_PATH) || it.contains("opendtbo") }
-            .joinToString("；")
-            .trim()
-        val snapshot = if (holder.isNotEmpty()) "；现场进程：$holder" else ""
+        // 锁忙时附带现场快照（/proc/locks 全量 + 相关进程完整 cmdline），
+        // 便于定位持锁方：ps 的 comm 列截断且会自匹配 App 进程，改读 /proc/*/cmdline。
+        val diagScript = "cat /proc/locks 2>/dev/null; " +
+            "for d in /proc/[0-9]*; do " +
+            "c=\$(tr '\\0' ' ' < \$d/cmdline 2>/dev/null); " +
+            "case \"\$c\" in " +
+            "*flock*|*opendtbo*|*timeout*|*composer*) echo \"\${d#/proc/} \$c\";; " +
+            "esac; " +
+            "done"
+        val diag = DeviceInfoCollector.su(diagScript).trim().takeLast(1500)
+        val snapshot = if (diag.isNotEmpty()) "；现场快照（/proc/locks 与相关进程）：$diag" else ""
         val reason = when {
             code == HWC_LOCK_BUSY_EXIT ->
                 "HWC 互斥锁忙，另一启用/自愈流程正在重启显示服务（已跳过本次杀 HWC）$snapshot"
