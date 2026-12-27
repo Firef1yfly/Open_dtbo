@@ -38,7 +38,7 @@ class HwcMutexScriptTest {
     fun flockScriptIsWrappedWithTimeoutAndSharedLockPath() {
         val caps = LiveOcController.HwcLockCapabilities(flock = true, timeout = true)
         val script = LiveOcController.buildExclusiveRestartHwcAndReapplyScript(entry, caps)
-        assertTrue(script.startsWith("flock -w 20 ${LiveOcController.HWC_LOCK_PATH} timeout 25 sh -c \""), script)
+        assertTrue(script.startsWith("flock -w 45 ${LiveOcController.HWC_LOCK_PATH} timeout 25 sh -c \""), script)
         assertTrue(script.contains("kill \\\$p"), "单引号脚本须安全转义进 sh -c 双引号：$script")
         assertTrue(script.contains("settings put secure miui_refresh_rate '135'"), script)
         // 自愈侧与启用侧共用同一把锁与超时上限。

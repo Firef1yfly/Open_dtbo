@@ -104,6 +104,11 @@ class LiveOcSelfHealService : Service() {
                         hook("armCooldown")
                         hook("ensureRefreshAfterScreenOn")
                     } else {
+                        // 启用进行中时自愈链直接跳过：启用链自身会重启 HWC 并验收，
+                        // 抢锁只会造成「锁忙跳过杀 HWC → 验收失败」级联。
+                        if (LiveOcController.isEnableInProgress(this@LiveOcSelfHealService)) {
+                            return@withTimeout
+                        }
                         delay(1500)
                         // 进程重建后先加载持久化冷却，与 enable() 的 armSelfHealCooldown 共用数据源。
                         if (LiveOcController.isInSelfHealCooldown(context = this@LiveOcSelfHealService)) {
@@ -111,7 +116,7 @@ class LiveOcSelfHealService : Service() {
                         }
                         // 自愈开始时刷新持久化冷却，防止进程被杀后冷却归零反复触发。
                         LiveOcController.armSelfHealCooldown(context = this@LiveOcSelfHealService)
-                        LiveOcController.ensureRefreshAfterScreenOn(target)
+                        LiveOcController.ensureRefreshAfterScreenOn(this@LiveOcSelfHealService, target)
                     }
                 }
             } catch (_: kotlinx.coroutines.TimeoutCancellationException) {

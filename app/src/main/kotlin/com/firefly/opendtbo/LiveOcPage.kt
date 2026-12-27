@@ -296,6 +296,9 @@ fun LiveOcPage(
     fun enable(entry: LiveOcCatalog.Entry) {
         scope.launch {
             busy = true
+            // 持久化标记启用进行中：开屏自愈链见到即跳过，避免启用窗口内熄屏/点亮
+            // 引发自愈与启用互抢同一把 HWC flock（真机级联失败的竞态根因之一）。
+            LiveOcController.setEnableInProgress(context, true)
             val permissionOk = selfHealPermissionGranted()
             /** 依据：M-1 权限被拒时每个进行中阶段都如实提示自愈服务未启动。 */
             fun stage(text: String) {
@@ -376,6 +379,7 @@ fun LiveOcPage(
                 }
             }
             busy = false
+            LiveOcController.setEnableInProgress(context, false)
             result.fold(
                 onSuccess = {
                     state = OcState.Active

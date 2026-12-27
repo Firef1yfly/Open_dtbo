@@ -582,6 +582,17 @@ object LiveOcController {
         return isInSelfHealCooldownInWindow(SelfHealCooldownStore.load(), now)
     }
 
+    /** 标记启用流程进行中（持久化，跨进程可见）。 */
+    internal fun setEnableInProgress(context: Context, inProgress: Boolean) {
+        context.getSharedPreferences(SELF_HEAL_PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(ENABLE_IN_PROGRESS_KEY, inProgress).apply()
+    }
+
+    /** 启用流程是否进行中（开屏自愈链见到即跳过）。 */
+    internal fun isEnableInProgress(context: Context): Boolean =
+        context.getSharedPreferences(SELF_HEAL_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(ENABLE_IN_PROGRESS_KEY, false)
+
     /** 离线单测注入自愈链步骤钩子；真机路径为 null（由 runSelfHealChain 调用真实实现）。 */
     internal var selfHealChainStepProvider: ((String) -> Unit)? = null
 
@@ -595,17 +606,21 @@ object LiveOcController {
      * enable 与自愈进程必须用同一把锁保证只有一个能真正杀 HWC。
      */
     internal const val HWC_LOCK_PATH = "/data/local/tmp/opendtbo_hwc.lock"
+
+    /** 启用进行中标记（持久化）：开屏自愈链见到即跳过，避免启用窗口内熄屏/点亮引发自愈与启用互抢 HWC 锁。 */
+    private const val ENABLE_IN_PROGRESS_KEY = "live_oc_enable_in_progress"
     internal const val HWC_SCRIPT_TIMEOUT_SECONDS = 25
 
     /**
      * flock 等待上限（秒）。2026-12-27 真机连续两次「锁忙跳过杀 HWC → DRM 未重枚举 →
      * 验收失败 → 回滚也锁忙跳过 → 残留」级联失败后由 -n（立即跳过）改为 -w（阻塞等待）：
-     * 持锁者自身有 timeout 25 上限，等待不会无限期；互斥性不变（串行化执行），步骤不再被跳过。
+     * 持锁者自身有 timeout 25 上限，等待必须大于持锁上限（45 > 25）否则等待者先超时；
+     * 互斥性不变（串行化执行），步骤不再被跳过。
      */
-    internal const val HWC_LOCK_WAIT_SECONDS = 20
+    internal const val HWC_LOCK_WAIT_SECONDS = 45
 
-    /** 互斥脚本整体 su 超时（ms）：等锁 20s + 内部 timeout 25s + 余量。 */
-    internal const val HWC_EXCLUSIVE_SU_TIMEOUT_MS = 60_000L
+    /** 互斥脚本整体 su 超时（ms）：等锁 45s + 内部 timeout 25s + 余量。 */
+    internal const val HWC_EXCLUSIVE_SU_TIMEOUT_MS = 90_000L
 
     /** mkdir 兜底锁忙显式返回 71，与脚本自身失败区分。 */
     internal const val HWC_LOCK_BUSY_EXIT = 71
@@ -709,12 +724,19 @@ object LiveOcController {
         // 依据：锁竞争导致失败必须能区分于脚本本身失败，便于诊断并发双杀风险。
         // mkdir 兜底锁冲突显式返回 71；flock 路径（无论 -w 等待后超时还是瞬间忙）返回 1，
         // 仅在 flock 路径下把 exit 1 映射为锁忙，避免把 mkdir 兜底分支中脚本自身的 exit 1 误判为锁忙。
+        // 锁忙时附带现场进程快照（flock/脚本持有者），便于定位持锁方。
+        val holder = DeviceInfoCollector.su("ps", "-A", "-o", "PID,CMD")
+            .lineSequence()
+            .filter { it.contains("flock") || it.contains(HWC_LOCK_PATH) || it.contains("opendtbo") }
+            .joinToString("；")
+            .trim()
+        val snapshot = if (holder.isNotEmpty()) "；现场进程：$holder" else ""
         val reason = when {
             code == HWC_LOCK_BUSY_EXIT ->
-                "HWC 互斥锁忙，另一启用/自愈流程正在重启显示服务（已跳过本次杀 HWC）"
+                "HWC 互斥锁忙，另一启用/自愈流程正在重启显示服务（已跳过本次杀 HWC）$snapshot"
             caps.flock && code == HWC_FLOCK_BUSY_EXIT ->
-                "HWC 互斥锁忙，另一方正在重启显示服务（HWC），本次跳过（flock -n 锁忙 exit 1，已跳过本次杀 HWC）"
-            else -> "$failurePrefix（exit $code，若锁忙则本次未杀 HWC）"
+                "HWC 互斥锁忙，另一方正在重启显示服务（HWC），等待锁超时（flock -w ${HWC_LOCK_WAIT_SECONDS}s），已跳过本次杀 HWC$snapshot"
+            else -> "$failurePrefix（exit $code，若锁忙则本次未杀 HWC）$snapshot"
         }
         return Result.failure(IllegalStateException(reason))
     }
@@ -772,13 +794,15 @@ object LiveOcController {
      * Command transfer failed 暴涨导致黑屏；因此必须以实际 render 帧率为判据，
      * 不能只看 DisplayModeRecord 缓存。错误计数按本次自愈前后增量判定。
      */
-    fun ensureRefreshAfterScreenOn(entry: LiveOcCatalog.Entry): Result<Boolean> = runCatching {
+    fun ensureRefreshAfterScreenOn(context: Context, entry: LiveOcCatalog.Entry): Result<Boolean> = runCatching {
         val targetFps = entry.targetFps ?: return@runCatching false
         if (!isLoaded(entry.moduleName)) return@runCatching false
         val modeOk = hasTargetDisplayMode(targetFps)
         val renderOk = isRenderRateAtTarget(targetFps)
         if (modeOk && renderOk) return@runCatching false
         if (isInSelfHealCooldown()) return@runCatching false
+        // 启用进行中时自愈绝不抢 HWC 锁：启用链自身会重启 HWC 并验收。
+        if (isEnableInProgress(context)) return@runCatching false
         armSelfHealCooldown()
         val errorsBefore = failedModeErrorCount()
         // 重启 HWC 会触发 Android 用户态重启，本 App 进程可能被杀，
