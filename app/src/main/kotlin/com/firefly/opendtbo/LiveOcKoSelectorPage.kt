@@ -64,6 +64,7 @@ fun LiveOcKoSelectorPage(
                             append(candidate.cardSummary)
                             append("\n")
                             append(candidate.kernelRelease)
+                            if (candidate.profile != null) append(" · 档位描述文件驱动")
                             if (candidate.id == currentId) append(" · 已选择")
                             else if (kernelMatched) append(" · 当前内核匹配")
                         },

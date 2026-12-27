@@ -55,6 +55,14 @@ object LiveOcCatalog {
         val commit: String? = null,
     )
 
+    /** 档位描述文件（profile）在适配仓库中的位置与完整性校验信息。 */
+    @Serializable
+    data class ProfileRef(
+        val path: String = "",
+        val sha256: String = "",
+        val size: Long? = null,
+    )
+
     @Serializable
     data class Entry(
         val id: String,
@@ -78,6 +86,8 @@ object LiveOcCatalog {
         val verifiedOn: String? = null,
         val moduleVersion: String? = null,
         val builtAt: BuiltAt? = null,
+        /** 可选：档位描述文件。带 profile 的条目启用时走描述文件解释器，无则走旧流程。 */
+        val profile: ProfileRef? = null,
     ) {
         /** 卡片展示时间：优先构建/提交时间，其次验证日期，再次清单更新时间。 */
         val displayTime: String get() = builtAt?.date?.takeIf { it.isNotBlank() }
@@ -262,7 +272,7 @@ object LiveOcCatalog {
     private fun fetchText(url: String, limit: Int): String? =
         fetchBytes(url, limit)?.toString(Charsets.UTF_8)
 
-    private fun fetchBytes(url: String, limit: Int): ByteArray? {
+    internal fun fetchBytes(url: String, limit: Int): ByteArray? {
         val connection = URL(url).openConnection() as HttpURLConnection
         return try {
             connection.apply {

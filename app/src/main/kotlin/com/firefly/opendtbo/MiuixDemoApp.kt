@@ -142,31 +142,8 @@ fun MiuixDemoApp() {
     var liveOcMatch by remember { mutableStateOf<com.firefly.opendtbo.device.LiveOcCatalog.Match?>(null) }
     var selectedKoId by remember { mutableStateOf<String?>(null) }
 
-    // 开屏自愈：熄屏唤醒后 MIUI/SF 的 DisplayModeRecord 缓存可能回退到 120Hz，
-    // 与已改写的 DRM 列表脱节；仅当检测到目标档缺失且无 find_mode 错误时重启 HWC。
-    // 用 rememberUpdatedState 保证广播回调读到最新的匹配结果，而非注册时的初始值。
-    val liveOcMatchState = androidx.compose.runtime.rememberUpdatedState(liveOcMatch)
-    val selectedKoIdState = androidx.compose.runtime.rememberUpdatedState(selectedKoId)
-    DisposableEffect(context) {
-        val receiver = object : android.content.BroadcastReceiver() {
-            override fun onReceive(ctx: android.content.Context, intent: android.content.Intent) {
-                if (intent.action != android.content.Intent.ACTION_SCREEN_ON) return
-                val m = liveOcMatchState.value ?: return
-                val entry = m.candidates.firstOrNull { it.id == selectedKoIdState.value }
-                    ?: m.entry ?: return
-                if (AppState.accessLevel == AccessLevel.READ_ONLY) return
-                scope.launch(Dispatchers.IO) {
-                    kotlinx.coroutines.delay(1500)
-                    com.firefly.opendtbo.device.LiveOcController.ensureRefreshAfterScreenOn(entry)
-                }
-            }
-        }
-        context.registerReceiver(
-            receiver,
-            android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_ON),
-        )
-        onDispose { context.unregisterReceiver(receiver) }
-    }
+    // 开屏自愈已迁移至 LiveOcSelfHealService（前台服务），避免息屏期间
+    // Activity 动态广播随进程冻结而失效。
 
     // Update check: fetch the latest GitHub release, prompt only when it is newer
     // than the running version and the user has not ignored it in this session.

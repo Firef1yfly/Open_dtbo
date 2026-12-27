@@ -265,7 +265,19 @@ class LiveOcCatalogTest {
         val script = LiveOcController.buildSelfHealScript(entry)
         assertTrue(script.startsWith("for p in \$(pidof vendor.qti.hardware.display.composer-service); do kill \$p; done"))
         assertTrue(script.contains("sleep 8;"))
-        assertEquals(3, script.split("settings put secure miui_refresh_rate 135").size - 1)
+        assertEquals(3, script.split("settings put secure miui_refresh_rate '135'").size - 1)
         assertTrue(script.contains(" kill \$p;")) // 脚本中必须保留字面变量，交给 root shell 展开
+        // 自触发亮屏广播会在服务重建后循环杀 HWC，已移除
+        assertFalse(script.contains("am broadcast -a android.intent.action.SCREEN_ON"))
+    }
+
+    @Test
+    fun renderRateAtTargetDetectsFallbackEvenWhenModeRecordStillHasTarget() {
+        val spec135 = "mDisplayModeSpecs={baseModeId=1 render:  (0.0 135.0) appRequest=physical: render:  (0.0 135.0)}"
+        val spec120 = "mDisplayModeSpecs={baseModeId=2 render:  (0.0 120.0) appRequest=physical: render:  (0.0 120.0)}"
+        assertTrue(LiveOcController.isRenderRateAtTargetInDump(spec135, 135))
+        assertFalse(LiveOcController.isRenderRateAtTargetInDump(spec120, 135))
+        assertTrue(LiveOcController.isRenderRateAtTargetInDump(spec120, 120))
+        assertFalse(LiveOcController.isRenderRateAtTargetInDump("", 135))
     }
 }

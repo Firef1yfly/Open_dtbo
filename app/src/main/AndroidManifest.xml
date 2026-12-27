@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="true"
@@ -12,6 +15,14 @@
         android:theme="@style/Theme.OpenDtbo">
         <!-- 允许在系统性能分析中查看主线程 trace，便于定位滚动掉帧。 -->
         <profileable android:shell="true" />
+        <service
+            android:name=".LiveOcSelfHealService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="temporary_display_overclock_recovery" />
+        </service>
         <activity
             android:name=".MainActivity"
             android:exported="true"
