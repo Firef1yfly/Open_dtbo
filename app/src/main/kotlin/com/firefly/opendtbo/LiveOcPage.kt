@@ -367,7 +367,7 @@ fun LiveOcPage(
                     if (!entry.restartHwc.isNullOrBlank()) {
                         // 进入 HWC 重启前刷新自愈冷却，避免与 enable() 并发双杀 HWC。
                         LiveOcController.armSelfHealCooldown()
-                        stage("正在重启显示服务，系统界面将短暂重启…")
+                        stage("正在重启显示服务，系统界面将短暂重启；重启窗口内 App 可能退出，重开后自动刷新状态")
                         LiveOcController.restartHwcAndReapply(entry).getOrThrow()
                     }
                     // 裁冗余：root 脚本内部杀 HWC 后已 sleep 8s 等显示栈重枚举，
