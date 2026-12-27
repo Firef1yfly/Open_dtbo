@@ -498,6 +498,17 @@ fun LiveOcPage(
                             modifier = Modifier.padding(bottom = 10.dp),
                         )
                     }
+                    if (!active) {
+                        Card(
+                            modifier = Modifier.padding(bottom = 10.dp),
+                            colors = CardDefaults.defaultColors(),
+                        ) {
+                            BasicComponent(
+                                title = "启用提示",
+                                summary = "启用会重启显示服务，系统界面将短暂重启；重启完成后请解锁并重新打开本应用、回到本页，以完成刷新率设置。",
+                            )
+                        }
+                    }
                     Button(
                         onClick = {
                             when {
