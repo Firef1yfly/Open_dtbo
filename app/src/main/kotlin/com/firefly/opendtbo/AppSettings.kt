@@ -10,6 +10,7 @@ object AppSettings {
     private const val PREF_NAME = "miuix_demo_prefs"
     private const val KEY_PREDICTIVE_BACK = "predictive_back_enabled"
     private const val KEY_BAR_BLUR = "bar_blur_enabled"
+    private const val KEY_FLOATING_BOTTOM_BAR = "floating_bottom_bar_enabled"
     private const val KEY_WELCOME_VERSION = "welcome_done_version"
     private const val KEY_READONLY_ACK_VERSION = "readonly_ack_version"
     private const val KEY_UPDATE_CHANNEL = "update_channel"
@@ -65,6 +66,21 @@ object AppSettings {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_BAR_BLUR, enabled)
+            .apply()
+    }
+
+    /**
+     * 是否使用悬浮液态玻璃胶囊底栏（KSU 同款）。默认关：使用原版
+     * 通栏 NavigationBar；开启后主页底栏变为悬浮玻璃胶囊。
+     */
+    fun loadFloatingBottomBar(context: Context): Boolean =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_FLOATING_BOTTOM_BAR, false)
+
+    fun saveFloatingBottomBar(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_FLOATING_BOTTOM_BAR, enabled)
             .apply()
     }
 

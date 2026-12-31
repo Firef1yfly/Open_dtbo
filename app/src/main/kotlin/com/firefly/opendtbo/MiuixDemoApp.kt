@@ -63,6 +63,8 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.NavigationBar
+import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
@@ -141,6 +143,9 @@ fun MiuixDemoApp() {
     var blurBars by remember { mutableStateOf(AppSettings.loadBarBlur(context)) }
     var predictiveBackEnabled by remember {
         mutableStateOf(AppSettings.loadPredictiveBack(context))
+    }
+    var floatingBottomBar by remember {
+        mutableStateOf(AppSettings.loadFloatingBottomBar(context))
     }
     var updateChannel by remember {
         mutableStateOf(AppSettings.UpdateChannel.load(context))
@@ -340,6 +345,11 @@ fun MiuixDemoApp() {
                         onBlurBarsChange = { enabled ->
                             blurBars = enabled
                             AppSettings.saveBarBlur(context, enabled)
+                        },
+                        floatingBottomBar = floatingBottomBar,
+                        onFloatingBottomBarChange = { enabled ->
+                            floatingBottomBar = enabled
+                            AppSettings.saveFloatingBottomBar(context, enabled)
                         },
                         predictiveBackEnabled = predictiveBackEnabled,
                         onPredictiveBackChange = { enabled ->
@@ -626,6 +636,8 @@ private fun MainScreen(
     onThemeModeChange: (AppThemeMode) -> Unit,
     blurBars: Boolean,
     onBlurBarsChange: (Boolean) -> Unit,
+    floatingBottomBar: Boolean,
+    onFloatingBottomBarChange: (Boolean) -> Unit,
     predictiveBackEnabled: Boolean,
     onPredictiveBackChange: (Boolean) -> Unit,
     updateChannel: AppSettings.UpdateChannel,
@@ -652,47 +664,71 @@ private fun MainScreen(
             )
         },
         bottomBar = {
-            // 液态玻璃胶囊底栏（KSU Manager 同款）：悬浮胶囊 + 折射 + 拖拽换页。
-            // 内容层在下方挂 layerBackdrop(bar.backdrop) 供底栏采样；RuntimeShader
-            // 不支持时 FloatingBottomBar 内部自动回退纯色胶囊。
-            Box(modifier = Modifier.fillMaxWidth()) {
-                FloatingBottomBar(
+            if (floatingBottomBar) {
+                // 液态玻璃胶囊底栏（KSU Manager 同款）：悬浮胶囊 + 折射 + 拖拽换页。
+                // 内容层在下方挂 layerBackdrop(bar.backdrop) 供底栏采样；RuntimeShader
+                // 不支持时 FloatingBottomBar 内部自动回退纯色胶囊。
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    FloatingBottomBar(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(
+                                start = 28.dp,
+                                end = 28.dp,
+                                bottom = WindowInsets.navigationBars.asPaddingValues()
+                                    .calculateBottomPadding().let { if (it != 0.dp) 8.dp + it else 28.dp },
+                            ),
+                        selectedIndex = currentPage.ordinal,
+                        onSelected = { index ->
+                            val page = Page.entries.getOrNull(index) ?: return@FloatingBottomBar
+                            onPageChange(page)
+                            if (page == Page.Battery) onBatteryTabClick()
+                        },
+                        backdrop = bar.backdrop,
+                        tabsCount = Page.entries.size,
+                        isBlurEnabled = blurBars,
+                        themeMode = themeMode,
+                    ) { activateTab ->
+                        Page.entries.forEachIndexed { index, page ->
+                            FloatingBottomBarItem(
+                                selected = currentPage == page,
+                                onClick = { activateTab(index) },
+                                modifier = Modifier.defaultMinSize(minWidth = 76.dp),
+                            ) {
+                                Icon(
+                                    imageVector = page.icon,
+                                    contentDescription = page.label,
+                                )
+                                Text(
+                                    text = page.label,
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Visible,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // 原版通栏底栏：顶栏同款模糊 + NavigationBar。
+                Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(
-                            start = 28.dp,
-                            end = 28.dp,
-                            bottom = WindowInsets.navigationBars.asPaddingValues()
-                                .calculateBottomPadding().let { if (it != 0.dp) 8.dp + it else 28.dp },
-                        ),
-                    selectedIndex = currentPage.ordinal,
-                    onSelected = { index ->
-                        val page = Page.entries.getOrNull(index) ?: return@FloatingBottomBar
-                        onPageChange(page)
-                        if (page == Page.Battery) onBatteryTabClick()
-                    },
-                    backdrop = bar.backdrop,
-                    tabsCount = Page.entries.size,
-                    isBlurEnabled = blurBars,
-                    themeMode = themeMode,
-                ) { activateTab ->
-                    Page.entries.forEachIndexed { index, page ->
-                        FloatingBottomBarItem(
-                            selected = currentPage == page,
-                            onClick = { activateTab(index) },
-                            modifier = Modifier.defaultMinSize(minWidth = 76.dp),
-                        ) {
-                            Icon(
-                                imageVector = page.icon,
-                                contentDescription = page.label,
-                            )
-                            Text(
-                                text = page.label,
-                                fontSize = 11.sp,
-                                lineHeight = 14.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Visible,
+                        .fillMaxWidth()
+                        .then(bar.blurModifier)
+                        .background(bar.color),
+                ) {
+                    NavigationBar(color = Color.Transparent) {
+                        Page.entries.forEach { page ->
+                            NavigationBarItem(
+                                selected = currentPage == page,
+                                onClick = {
+                                    onPageChange(page)
+                                    if (page == Page.Battery) onBatteryTabClick()
+                                },
+                                icon = page.icon,
+                                label = page.label,
                             )
                         }
                     }
@@ -797,6 +833,8 @@ private fun MainScreen(
                             onThemeModeChange = onThemeModeChange,
                             blurBars = blurBars,
                             onBlurBarsChange = onBlurBarsChange,
+                            floatingBottomBar = floatingBottomBar,
+                            onFloatingBottomBarChange = onFloatingBottomBarChange,
                             predictiveBackEnabled = predictiveBackEnabled,
                             onPredictiveBackChange = onPredictiveBackChange,
                             updateChannel = updateChannel,

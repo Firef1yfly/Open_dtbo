@@ -133,6 +133,8 @@ fun SettingsPage(
     onThemeModeChange: (AppThemeMode) -> Unit,
     blurBars: Boolean,
     onBlurBarsChange: (Boolean) -> Unit,
+    floatingBottomBar: Boolean,
+    onFloatingBottomBarChange: (Boolean) -> Unit,
     predictiveBackEnabled: Boolean,
     onPredictiveBackChange: (Boolean) -> Unit,
     updateChannel: AppSettings.UpdateChannel,
@@ -159,6 +161,12 @@ fun SettingsPage(
                     title = "模糊",
                     checked = blurBars,
                     onCheckedChange = onBlurBarsChange,
+                )
+                SwitchPreference(
+                    title = "悬浮底栏",
+                    summary = "液态玻璃胶囊底栏（KSU 同款）；关闭后使用原版通栏底栏",
+                    checked = floatingBottomBar,
+                    onCheckedChange = onFloatingBottomBarChange,
                 )
                 SwitchPreference(
                     title = "预测性返回手势",
