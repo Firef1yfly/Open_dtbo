@@ -56,12 +56,14 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import com.firefly.opendtbo.device.DeviceInfoCollector
 import androidx.core.view.WindowCompat
 import kotlinx.serialization.Serializable
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
@@ -110,6 +112,16 @@ private enum class Page(val label: String, val icon: ImageVector) {
     LiveOc("临时屏幕超频", MiuixIcons.Symbol.Rocket.toImageVector()),
     Battery("电池和充电", MiuixIcons.Symbol.Battery.toImageVector()),
     Settings("设置", MiuixIcons.Symbol.Settings.toImageVector()),
+}
+
+/** 更新 APK 应用内下载流程状态。 */
+private sealed interface UpdateDownloadState {
+    data object Idle : UpdateDownloadState
+
+    /** [percent] 为 0..100；总大小未知时为 -1（显示不定进度）。 */
+    data class Downloading(val percent: Int) : UpdateDownloadState
+    data class Completed(val file: File) : UpdateDownloadState
+    data class Failed(val message: String) : UpdateDownloadState
 }
 
 /**
@@ -172,6 +184,9 @@ fun MiuixDemoApp() {
     var updateInfo by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var ignoredVersion by remember { mutableStateOf<String?>(null) }
+    // 应用内下载状态：null=未开始；Downloading/Completed/Failed 驱动弹窗按钮与进度条。
+    var downloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
+    val updateApkDir = remember { File(context.filesDir, "update") }
     // 首页绿色卡片下的小字：检查更新结果（启动静默检查，卡片点击已改为进入 DTBO 分区管理）。
     var updateStatus by remember { mutableStateOf("") }
     var lastCheckChannel by remember { mutableStateOf(updateChannel) }
@@ -212,6 +227,50 @@ fun MiuixDemoApp() {
                 updateStatus = "检查更新失败"
             },
         )
+    }
+
+    // 应用内更新下载：确认弹窗后直接下载新 APK（多线程分段加速），完成后
+    // 引导安装；失败可重试，可随时取消。下载期间保持弹窗打开展示进度。
+    fun startUpdateDownload(info: UpdateChecker.UpdateInfo) {
+        val url = info.downloadUrl ?: info.apkUrl ?: run {
+            // 拿不到直链时退回浏览器打开 Release 页。
+            UpdateChecker.openUpdate(context, info)
+            showUpdateDialog = false
+            return
+        }
+        downloadState = UpdateDownloadState.Downloading(0)
+        scope.launch {
+            try {
+                val file = UpdateDownloader.download(
+                    url,
+                    File(updateApkDir, "${info.version}.apk"),
+                )
+                downloadState = UpdateDownloadState.Completed(file)
+            } catch (t: Throwable) {
+                downloadState = UpdateDownloadState.Failed(t.message ?: "下载失败")
+            }
+        }
+    }
+
+    // 弹窗打开或换新版本时复位下载状态。
+    LaunchedEffect(updateInfo, showUpdateDialog) {
+        if (updateInfo != null && !showUpdateDialog) {
+            if (downloadState is UpdateDownloadState.Downloading) UpdateDownloader.cancel()
+            downloadState = UpdateDownloadState.Idle
+        }
+    }
+
+    // 进度轮询：UpdateDownloader.progress 是瞬态 AtomicLong，这里用低频帧
+    // 拉取驱动重组（下载中每 100ms 足够，无需流式回调）。
+    LaunchedEffect(downloadState) {
+        while (downloadState is UpdateDownloadState.Downloading) {
+            val total = UpdateDownloader.totalBytes
+            val p = UpdateDownloader.progress.get()
+            downloadState = UpdateDownloadState.Downloading(
+                if (total > 0) (p * 100f / total).toInt().coerceIn(0, 100) else -1,
+            )
+            kotlinx.coroutines.delay(100)
+        }
     }
 
     // 决定是否需要显示欢迎流程，并据此恢复访问级别（共用同一次 root 检测）：
@@ -448,6 +507,7 @@ fun MiuixDemoApp() {
                         onBack = { navController.pop() },
                         glass = glassEffect && blurBars && isRuntimeShaderSupported(),
                         dialogBackdrop = dialogBackdrop,
+                        isDark = isDark,
                     )
                 }
                 entry<Route.DtboUnpack> {
@@ -555,49 +615,101 @@ fun MiuixDemoApp() {
 
         // Update prompt: shows the release notes with 忽略 / 更新 actions.
         // 忽略 persists the version so it won't be shown again until the next release.
+        // 确认「更新」后在应用内以多线程分段下载 APK（不再跳转浏览器），展示
+        // 进度条；完成后点「安装」拉起系统安装器，失败可重试。
         // 模糊开启时走 KSU 式玻璃弹窗，关闭时回退原版 WindowDialog。
         updateInfo?.let { info ->
+            val dl = downloadState
             AdaptiveDialog(
                 show = showUpdateDialog,
                 title = "发现新版本 ${info.version}",
-                summary = "当前版本 ${BuildConfig.VERSION_NAME} · 是否更新到 ${info.version}？",
-                onDismissRequest = { showUpdateDialog = false },
+                summary = when (dl) {
+                    is UpdateDownloadState.Downloading ->
+                        if (dl.percent >= 0) "正在下载 ${dl.percent}%"
+                        else "正在下载…"
+                    is UpdateDownloadState.Completed -> "下载完成，点击安装"
+                    is UpdateDownloadState.Failed -> "下载失败：${dl.message}"
+                    else -> "当前版本 ${BuildConfig.VERSION_NAME} · 是否更新到 ${info.version}？"
+                },
+                onDismissRequest = {
+                    if (dl is UpdateDownloadState.Downloading) UpdateDownloader.cancel()
+                    showUpdateDialog = false
+                },
                 blur = blurBars,
                 backdrop = dialogBackdrop,
             ) {
-                Text(
-                    text = "更新内容",
-                    style = MiuixTheme.textStyles.title3,
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
-                Text(
-                    text = info.notes,
-                    style = MiuixTheme.textStyles.body2,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 220.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(bottom = 12.dp),
-                )
-                Row(horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(
-                        text = "忽略",
-                        onClick = {
-                            ignoredVersion = info.version
-                            showUpdateDialog = false
-                        },
-                        modifier = Modifier.weight(1f),
+                Column {
+                    Text(
+                        text = "更新内容",
+                        style = MiuixTheme.textStyles.title3,
+                        modifier = Modifier.padding(bottom = 6.dp),
                     )
-                    Spacer(Modifier.width(20.dp))
-                    TextButton(
-                        text = "更新",
-                        onClick = {
-                            UpdateChecker.openUpdate(context, info)
-                            showUpdateDialog = false
-                        },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    Text(
+                        text = info.notes,
+                        style = MiuixTheme.textStyles.body2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = 12.dp),
                     )
+                    // 下载中：不定/确定进度条；总大小未知（percent=-1）时走不定态。
+                    if (dl is UpdateDownloadState.Downloading) {
+                        LinearProgressIndicator(
+                            progress = {
+                                if (dl.percent >= 0) dl.percent / 100f else 0f
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.SpaceBetween) {
+                        when (dl) {
+                            is UpdateDownloadState.Downloading -> {
+                                TextButton(
+                                    text = "取消",
+                                    onClick = {
+                                        UpdateDownloader.cancel()
+                                        downloadState = UpdateDownloadState.Idle
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            is UpdateDownloadState.Completed -> {
+                                TextButton(
+                                    text = "安装",
+                                    onClick = {
+                                        UpdateDownloader.installApk(context, dl.file)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                                )
+                            }
+                            is UpdateDownloadState.Failed -> {
+                                TextButton(
+                                    text = "重试",
+                                    onClick = { startUpdateDownload(info) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            else -> {
+                                TextButton(
+                                    text = "忽略",
+                                    onClick = {
+                                        ignoredVersion = info.version
+                                        showUpdateDialog = false
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(20.dp))
+                                TextButton(
+                                    text = "更新",
+                                    onClick = { startUpdateDownload(info) },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

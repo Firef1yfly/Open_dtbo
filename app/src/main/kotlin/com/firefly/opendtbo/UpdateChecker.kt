@@ -30,6 +30,8 @@ object UpdateChecker {
     private const val RELEASES_API =
         "https://api.github.com/repos/Firef1yfly/Open_dtbo/releases/latest"
     private const val RELEASE_PAGE = "https://github.com/Firef1yfly/Open_dtbo/releases/latest"
+    /** Release 资产 APK 的固定文件名（发布流程产物，即 Gradle 默认输出名）。 */
+    const val APK_ASSET_NAME = "app-debug.apk"
     private const val PREFS_NAME = "miuix_demo_prefs"
     private const val KEY_IGNORED_VERSION = "ignored_update_version"
 
@@ -50,9 +52,17 @@ object UpdateChecker {
         val version: String,
         val notes: String,
         val releaseUrl: String,
+        /** 该 Release 对应的 tag（如 v2.20）；无法识别的条目为 null。 */
+        val tag: String? = null,
         val downloadUrl: String?,
         val channel: UpdateChannel = UpdateChannel.STABLE,
-    )
+    ) {
+        /** Release 资产 APK 直链；无 tag 时为 null。 */
+        val apkUrl: String?
+            get() = tag?.let {
+                "https://github.com/Firef1yfly/Open_dtbo/releases/download/$it/$APK_ASSET_NAME"
+            }
+    }
 
     /** Fetch the latest release for [channel] and compare it with the running version. */
     suspend fun check(channel: UpdateChannel = UpdateChannel.STABLE): Result<UpdateInfo?> =
@@ -139,7 +149,9 @@ object UpdateChecker {
                                     ?: title ?: "暂无更新说明",
                             ),
                             releaseUrl = link ?: RELEASE_PAGE,
-                            downloadUrl = null, // "更新" opens the release page; user picks the APK there.
+                            tag = t,
+                            // 有 tag 时直接给出资产直链，供应用内下载器使用。
+                            downloadUrl = "https://github.com/Firef1yfly/Open_dtbo/releases/download/$t/$APK_ASSET_NAME",
                             channel = channel,
                         )
                         val cur = best
@@ -175,7 +187,11 @@ object UpdateChecker {
             version = displayVersion(tag),
             notes = body?.takeIf { it.isNotBlank() } ?: "暂无更新说明",
             releaseUrl = htmlUrl ?: RELEASE_PAGE,
-            downloadUrl = apkUrl,
+            tag = tag,
+            // REST 正常响应含 assets 列表可拿到 apk 直链；拿不到时退回由
+            // tag 构造的固定名直链。
+            downloadUrl = apkUrl
+                ?: "https://github.com/Firef1yfly/Open_dtbo/releases/download/$tag/$APK_ASSET_NAME",
             channel = channel,
         )
     }

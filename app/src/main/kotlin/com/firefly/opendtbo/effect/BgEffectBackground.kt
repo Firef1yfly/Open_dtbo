@@ -36,6 +36,7 @@ fun BgEffectBackground(
     effectBackground: Boolean = true,
     isOs3Effect: Boolean = true,
     alpha: () -> Float = { 1f },
+    isDarkThemeOverride: Boolean? = null,
     content: @Composable (BoxScope.() -> Unit),
 ) {
     val shaderSupported = remember { isRuntimeShaderSupported() }
@@ -46,7 +47,8 @@ fun BgEffectBackground(
     Box(modifier = modifier) {
         val surface = MiuixTheme.colorScheme.surface
         val deviceType = DeviceType.PHONE
-        val isDarkTheme = isSystemInDarkTheme()
+        // 优先用调用方传入的主题态（AppThemeMode 手动切换时与 UI 同步），否则跟系统。
+        val isDarkTheme = isDarkThemeOverride ?: isSystemInDarkTheme()
         val painter = remember(isOs3Effect) { BgEffectPainter(isOs3Effect) }
 
         val preset = remember(deviceType, isDarkTheme, isOs3Effect) {

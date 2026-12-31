@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -71,11 +73,16 @@ fun AboutPage(
     onBack: () -> Unit,
     glass: Boolean = false,
     dialogBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop? = null,
+    isDark: Boolean = false,
 ) {
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
-    val blurBarsEnabled = remember { AppSettings.loadBarBlur(context) }
+        val blurBarsEnabled = remember { AppSettings.loadBarBlur(context) }
     val listState = rememberLazyListState()
+    // 顶栏滚动行为：与 KSU 关于页一致，nestedScroll 把滚动联动给顶栏，
+    // progressiveBlur 才能随滚动渐显；expandable=false 避免顶栏内部的
+    // 可折叠大标题与滚动上来的内容重叠。
+    val scrollBehavior = MiuixScrollBehavior()
 
     // 0f at the top -> 1f once the header has scrolled out. Drives the header fade/scale,
     // the top-bar color/title reveal and the flowing-light alpha, like the official page.
@@ -122,7 +129,9 @@ fun AboutPage(
                 // titleAlpha/backgroundAlpha 随 scrollProgress 渐显，与流光背景淡出联动。
                 top.yukonga.miuix.kmp.glass.GlassTopAppBar(
                     title = "关于",
+                    expandable = false,
                     progressiveBlur = true,
+                    scrollBehavior = scrollBehavior,
                     backdrop = barBlurBackdrop,
                     titleAlpha = { ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f) },
                     backgroundAlpha = { if (scrollProgress == 1f) 1f else 0f },
@@ -169,10 +178,13 @@ fun AboutPage(
             dynamicBackground = true,
             isFullSize = true,
             alpha = { 1f - scrollProgress },
+            isDarkThemeOverride = isDark,
         ) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
                 contentPadding = PaddingValues(
                     top = innerPadding.calculateTopPadding(),
                     start = innerPadding.calculateLeftPadding(layoutDirection),

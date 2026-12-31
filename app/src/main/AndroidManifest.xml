@@ -15,6 +15,15 @@
         android:theme="@style/Theme.OpenDtbo">
         <!-- 允许在系统性能分析中查看主线程 trace，便于定位滚动掉帧。 -->
         <profileable android:shell="true" />
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_provider_paths" />
+        </provider>
         <service
             android:name=".LiveOcSelfHealService"
             android:exported="false"
