@@ -66,7 +66,7 @@ import com.firefly.opendtbo.effect.BgEffectBackground
  */
 @OptIn(ExperimentalScrollBarApi::class)
 @Composable
-fun AboutPage(onBack: () -> Unit) {
+fun AboutPage(onBack: () -> Unit, glass: Boolean = false) {
     val uriHandler = LocalUriHandler.current
     val listState = rememberLazyListState()
 
@@ -102,26 +102,43 @@ fun AboutPage(onBack: () -> Unit) {
 
     Scaffold(
         topBar = {
-            // The scrim color fades in smoothly (barAlpha) instead of snapping on,
-            // and the backdrop frosts the content scrolling beneath the bar. Both
-            // are driven by the same animated alpha so they appear together.
-            SmallTopAppBar(
-                title = "关于",
-                color = MiuixTheme.colorScheme.surface.copy(alpha = barAlpha * 0.8f),
-                modifier = Modifier.drawBackdrop(
+            if (glass && top.yukonga.miuix.kmp.material.isRuntimeShaderSupported()) {
+                // 玻璃顶栏 + 玻璃返回按钮（KSU 同款）。
+                top.yukonga.miuix.kmp.glass.GlassTopAppBar(
+                    title = "关于",
+                    progressiveBlur = true,
                     backdrop = backdrop,
-                    shape = { RectangleShape },
-                    effects = { blur(24f * density.density * barAlpha.coerceAtLeast(0.01f)) },
-                ),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
-                            contentDescription = "返回",
-                        )
-                    }
-                },
-            )
+                    navigationIcon = {
+                        top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onBack) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
+                                contentDescription = "返回",
+                            )
+                        }
+                    },
+                )
+            } else {
+                // The scrim color fades in smoothly (barAlpha) instead of snapping on,
+                // and the backdrop frosts the content scrolling beneath the bar. Both
+                // are driven by the same animated alpha so they appear together.
+                SmallTopAppBar(
+                    title = "关于",
+                    color = MiuixTheme.colorScheme.surface.copy(alpha = barAlpha * 0.8f),
+                    modifier = Modifier.drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { RectangleShape },
+                        effects = { blur(24f * density.density * barAlpha.coerceAtLeast(0.01f)) },
+                    ),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
+                                contentDescription = "返回",
+                            )
+                        }
+                    },
+                )
+            }
         },
     ) { innerPadding ->
         // Register the scrolling content with the backdrop so the bar can blur it.

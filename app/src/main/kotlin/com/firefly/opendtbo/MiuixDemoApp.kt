@@ -70,6 +70,9 @@ import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import com.firefly.opendtbo.ui.bottombar.FloatingBottomBar
 import com.firefly.opendtbo.ui.bottombar.FloatingBottomBarItem
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -381,6 +384,7 @@ fun MiuixDemoApp() {
                 }
                 entry<Route.RefreshRate> {
                     SubScreen(
+                        glass = floatingBottomBar && isRuntimeShaderSupported(),
                         title = "刷新率管理",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -388,6 +392,7 @@ fun MiuixDemoApp() {
                 }
                 entry<Route.Dtbo> {
                     SubScreen(
+                        glass = floatingBottomBar && isRuntimeShaderSupported(),
                         title = "DTBO 分区",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -401,6 +406,7 @@ fun MiuixDemoApp() {
                 }
                 entry<Route.LiveOcKoSelector> {
                     SubScreen(
+                        glass = floatingBottomBar && isRuntimeShaderSupported(),
                         title = "选择 KO 版本",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -417,10 +423,14 @@ fun MiuixDemoApp() {
                     }
                 }
                 entry<Route.About> {
-                    AboutPage(onBack = { navController.pop() })
+                    AboutPage(
+                        onBack = { navController.pop() },
+                        glass = floatingBottomBar && isRuntimeShaderSupported(),
+                    )
                 }
                 entry<Route.DtboUnpack> {
                     SubScreen(
+                        glass = floatingBottomBar && isRuntimeShaderSupported(),
                         title = "dtbo 解包",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -428,6 +438,7 @@ fun MiuixDemoApp() {
                 }
                 entry<Route.DtboPack> {
                     SubScreen(
+                        glass = floatingBottomBar && isRuntimeShaderSupported(),
                         title = "DTBO分区管理",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -443,6 +454,7 @@ fun MiuixDemoApp() {
                 }
                 entry<Route.DtboBackupDetail> { entry ->
                     SubScreen(
+                        glass = floatingBottomBar && isRuntimeShaderSupported(),
                         title = "备份详情",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -455,6 +467,7 @@ fun MiuixDemoApp() {
                 }
                 entry<Route.DtboPackMenu> {
                     SubScreen(
+                        glass = floatingBottomBar && isRuntimeShaderSupported(),
                         title = "打包 dtbo 镜像",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -655,13 +668,24 @@ private fun MainScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = if (currentPage == Page.Device) "Open DTBO" else currentPage.label,
-                largeTitle = if (currentPage == Page.Device) "Open DTBO" else currentPage.label,
-                color = bar.color,
-                modifier = bar.blurModifier,
-                scrollBehavior = scrollBehavior,
-            )
+            if (floatingBottomBar && isRuntimeShaderSupported()) {
+                // KSU 同款玻璃顶栏：progressiveBlur 随滚动渐显，backdrop 采样页面内容。
+                GlassTopAppBar(
+                    title = if (currentPage == Page.Device) "Open DTBO" else currentPage.label,
+                    expandable = true,
+                    progressiveBlur = true,
+                    backdrop = bar.backdrop,
+                    scrollBehavior = scrollBehavior,
+                )
+            } else {
+                TopAppBar(
+                    title = if (currentPage == Page.Device) "Open DTBO" else currentPage.label,
+                    largeTitle = if (currentPage == Page.Device) "Open DTBO" else currentPage.label,
+                    color = bar.color,
+                    modifier = bar.blurModifier,
+                    scrollBehavior = scrollBehavior,
+                )
+            }
         },
         bottomBar = {
             if (floatingBottomBar) {
@@ -857,24 +881,42 @@ private fun SubScreen(
     title: String,
     onBack: () -> Unit,
     blurBars: Boolean,
+    glass: Boolean,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val bar = rememberBarStyle(blurBars)
     Scaffold(
         topBar = {
-            SmallTopAppBar(
-                title = title,
-                color = bar.color,
-                modifier = bar.blurModifier,
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
-                            contentDescription = "返回",
-                        )
-                    }
-                },
-            )
+            if (glass && isRuntimeShaderSupported()) {
+                // 玻璃二级顶栏 + 玻璃返回按钮（KSU 同款）。
+                GlassTopAppBar(
+                    title = title,
+                    progressiveBlur = true,
+                    backdrop = bar.backdrop,
+                    navigationIcon = {
+                        GlassIconButton(onClick = onBack) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
+                                contentDescription = "返回",
+                            )
+                        }
+                    },
+                )
+            } else {
+                SmallTopAppBar(
+                    title = title,
+                    color = bar.color,
+                    modifier = bar.blurModifier,
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
+                                contentDescription = "返回",
+                            )
+                        }
+                    },
+                )
+            }
         },
     ) { innerPadding ->
         Box(
