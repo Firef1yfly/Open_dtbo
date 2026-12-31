@@ -25,7 +25,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Rocket
@@ -70,7 +70,7 @@ fun RootStatusCard(
     val watermark = when (accessLevel) {
         AccessLevel.FULL -> MiuixIcons.Symbol.Ok
         AccessLevel.TEMP_OC -> MiuixIcons.Symbol.Rocket
-        AccessLevel.READ_ONLY -> MiuixIcons.Symbol.Close1
+        AccessLevel.READ_ONLY -> MiuixIcons.Symbol.Close
         null -> MiuixIcons.Symbol.Refresh
     }
 

@@ -21,6 +21,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -57,13 +63,13 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.NavigationBar
-import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import com.firefly.opendtbo.ui.bottombar.FloatingBottomBar
+import com.firefly.opendtbo.ui.bottombar.FloatingBottomBarItem
 import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.blur.drawBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -73,7 +79,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.icon.symbol.Battery
 import top.yukonga.miuix.kmp.icon.symbol.Data
-import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
+import top.yukonga.miuix.kmp.icon.symbol.Home
 import top.yukonga.miuix.kmp.icon.symbol.Rocket
 import top.yukonga.miuix.kmp.icon.symbol.ScreenSize
 import top.yukonga.miuix.kmp.icon.symbol.Settings
@@ -90,7 +96,7 @@ import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 
 private enum class Page(val label: String, val icon: ImageVector) {
-    Device("设备信息", MiuixIcons.Symbol.HomeScreen.toImageVector()),
+    Device("设备信息", MiuixIcons.Symbol.Home.toImageVector()),
     Screen("屏幕", MiuixIcons.Symbol.ScreenSize.toImageVector()),
     LiveOc("临时屏幕超频", MiuixIcons.Symbol.Rocket.toImageVector()),
     Battery("电池和充电", MiuixIcons.Symbol.Battery.toImageVector()),
@@ -646,23 +652,49 @@ private fun MainScreen(
             )
         },
         bottomBar = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(bar.blurModifier)
-                    .background(bar.color),
-            ) {
-                NavigationBar(color = Color.Transparent) {
-                    Page.entries.forEach { page ->
-                        NavigationBarItem(
+            // 液态玻璃胶囊底栏（KSU Manager 同款）：悬浮胶囊 + 折射 + 拖拽换页。
+            // 内容层在下方挂 layerBackdrop(bar.backdrop) 供底栏采样；RuntimeShader
+            // 不支持时 FloatingBottomBar 内部自动回退纯色胶囊。
+            Box(modifier = Modifier.fillMaxWidth()) {
+                FloatingBottomBar(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            start = 28.dp,
+                            end = 28.dp,
+                            bottom = WindowInsets.navigationBars.asPaddingValues()
+                                .calculateBottomPadding().let { if (it != 0.dp) 8.dp + it else 28.dp },
+                        ),
+                    selectedIndex = currentPage.ordinal,
+                    onSelected = { index ->
+                        val page = Page.entries.getOrNull(index) ?: return@FloatingBottomBar
+                        onPageChange(page)
+                        if (page == Page.Battery) onBatteryTabClick()
+                    },
+                    backdrop = bar.backdrop,
+                    tabsCount = Page.entries.size,
+                    isBlurEnabled = blurBars,
+                    themeMode = themeMode,
+                ) { activateTab ->
+                    Page.entries.forEachIndexed { index, page ->
+                        FloatingBottomBarItem(
                             selected = currentPage == page,
-                            onClick = {
-                                onPageChange(page)
-                                if (page == Page.Battery) onBatteryTabClick()
-                            },
-                            icon = page.icon,
-                            label = page.label,
-                        )
+                            onClick = { activateTab(index) },
+                            modifier = Modifier.defaultMinSize(minWidth = 76.dp),
+                        ) {
+                            Icon(
+                                imageVector = page.icon,
+                                contentDescription = page.label,
+                            )
+                            Text(
+                                text = page.label,
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible,
+                            )
+                        }
                     }
                 }
             }

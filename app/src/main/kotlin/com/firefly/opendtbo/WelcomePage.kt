@@ -61,9 +61,9 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Document
-import top.yukonga.miuix.kmp.icon.symbol.Error1
+import top.yukonga.miuix.kmp.icon.symbol.Close
+import top.yukonga.miuix.kmp.icon.symbol.Error
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -529,8 +529,8 @@ private fun SelfCheckRow(item: SelfCheckItem) {
     val colors = MiuixTheme.colorScheme
     val (icon, iconTint) = when (item.status) {
         SelfCheckStatus.PASS -> MiuixIcons.Symbol.Ok to colors.primary
-        SelfCheckStatus.WARN -> MiuixIcons.Symbol.Error1 to colors.onErrorContainer
-        SelfCheckStatus.ERROR -> MiuixIcons.Symbol.Close1 to colors.error
+        SelfCheckStatus.WARN -> MiuixIcons.Symbol.Error to colors.onErrorContainer
+        SelfCheckStatus.ERROR -> MiuixIcons.Symbol.Close to colors.error
     }
     // The status icon pops in with a spring when the row first appears.
     var iconVisible by remember { mutableStateOf(false) }

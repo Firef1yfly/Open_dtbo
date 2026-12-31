@@ -24,7 +24,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
@@ -72,7 +72,7 @@ fun LiveOcStatusCard(
     val title: String
     val watermark = when (state) {
         LiveOcSupportState.Supported -> MiuixIcons.Symbol.Ok
-        LiveOcSupportState.Unsupported -> MiuixIcons.Symbol.Close1
+        LiveOcSupportState.Unsupported -> MiuixIcons.Symbol.Close
         LiveOcSupportState.Checking -> MiuixIcons.Symbol.Refresh
     }
 

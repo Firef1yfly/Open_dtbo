@@ -34,7 +34,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Remove1
+import top.yukonga.miuix.kmp.icon.symbol.Subtract
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -346,7 +346,7 @@ private fun RemoveSlotAction(enabled: Boolean, onClick: () -> Unit) {
         minHeight = 32.dp,
     ) {
         Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.Remove1),
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Subtract),
             contentDescription = "删除档位",
             tint = if (enabled) {
                 MiuixTheme.colorScheme.onSurfaceVariantActions
