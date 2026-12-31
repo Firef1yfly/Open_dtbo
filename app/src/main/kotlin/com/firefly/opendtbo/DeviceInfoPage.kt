@@ -189,7 +189,7 @@ fun SettingsPage(
                 OverlayDropdownPreference(
                     renderInRootScaffold = false,
                     title = "版本更新渠道",
-                    summary = "稳定版仅接收稳定版更新；开发版接收开发版更新，默认稳定版",
+                    summary = "开发版接收开发版更新",
                     items = AppSettings.UpdateChannel.entries.map { it.label },
                     selectedIndex = updateChannel.ordinal,
                     onSelectedIndexChange = { index ->

@@ -61,7 +61,7 @@ object AppSettings {
      */
     fun loadBarBlur(context: Context): Boolean =
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_BAR_BLUR, true)
+            .getBoolean(KEY_BAR_BLUR, false)
 
     fun saveBarBlur(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -90,7 +90,7 @@ object AppSettings {
      */
     fun loadGlassEffect(context: Context): Boolean =
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_GLASS_EFFECT, true)
+            .getBoolean(KEY_GLASS_EFFECT, false)
 
     fun saveGlassEffect(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
