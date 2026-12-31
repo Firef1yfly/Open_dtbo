@@ -212,10 +212,13 @@ class LiveOcCatalogTest {
         assertTrue(UpdateChecker.isNewer("2.19-dev1", "2.19-dev", AppSettings.UpdateChannel.DEV))
         assertFalse(UpdateChecker.isNewer("2.19-dev", "2.19-dev1", AppSettings.UpdateChannel.DEV))
         assertTrue(UpdateChecker.isNewer("2.20-dev", "2.19-dev1", AppSettings.UpdateChannel.DEV))
-        assertFalse(UpdateChecker.isNewer("2.20", "2.19-dev1", AppSettings.UpdateChannel.DEV))
+        // 开发版渠道同时接受稳定版与开发版候选。
+        assertTrue(UpdateChecker.isNewer("2.21", "2.20-dev9", AppSettings.UpdateChannel.DEV))
+        assertFalse(UpdateChecker.isNewer("2.20", "2.20-dev1", AppSettings.UpdateChannel.DEV))
+        assertTrue(UpdateChecker.matchesChannel("2.19", AppSettings.UpdateChannel.DEV))
         assertTrue(UpdateChecker.matchesChannel("2.19-dev1", AppSettings.UpdateChannel.DEV))
-        assertFalse(UpdateChecker.matchesChannel("2.19", AppSettings.UpdateChannel.DEV))
         assertFalse(UpdateChecker.matchesChannel("2.19-dev1", AppSettings.UpdateChannel.STABLE))
+        assertTrue(UpdateChecker.matchesChannel("2.19", AppSettings.UpdateChannel.STABLE))
     }
 
     @Test

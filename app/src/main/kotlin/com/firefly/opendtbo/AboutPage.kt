@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.blur.drawBackdrop
@@ -72,6 +73,8 @@ fun AboutPage(
     dialogBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop? = null,
 ) {
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val blurBarsEnabled = remember { AppSettings.loadBarBlur(context) }
     val listState = rememberLazyListState()
 
     // 0f at the top -> 1f once the header has scrolled out. Drives the header fade/scale,
@@ -102,16 +105,27 @@ fun AboutPage(
         label = "aboutBarAlpha",
     )
     val backdrop = rememberLayerBackdrop()
+    // KSU 同款：顶栏模糊采样独立 backdrop（blur 关闭时不采样，直接 null 走无模糊）。
+    // 注意 backdrop 只能挂一个录制点（bgModifier），否则嵌套 beginRecording 崩溃。
+    val barBlurBackdrop = if (glass && blurBarsEnabled) {
+        rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
+    } else {
+        null
+    }
     val density = LocalDensity.current
+    val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
 
     Scaffold(
         topBar = {
             if (glass && top.yukonga.miuix.kmp.material.isRuntimeShaderSupported()) {
-                // 玻璃顶栏 + 玻璃返回按钮（KSU 同款）。
+                // 玻璃顶栏 + 玻璃返回按钮（KSU 同款）：
+                // titleAlpha/backgroundAlpha 随 scrollProgress 渐显，与流光背景淡出联动。
                 top.yukonga.miuix.kmp.glass.GlassTopAppBar(
                     title = "关于",
                     progressiveBlur = true,
-                    backdrop = dialogBackdrop ?: backdrop,
+                    backdrop = barBlurBackdrop,
+                    titleAlpha = { ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f) },
+                    backgroundAlpha = { if (scrollProgress == 1f) 1f else 0f },
                     navigationIcon = {
                         top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onBack) {
                             Icon(
@@ -146,11 +160,12 @@ fun AboutPage(
         },
     ) { innerPadding ->
         // Register the scrolling content with the backdrop so the bar can blur it.
-        Box(modifier = Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+        Box(modifier = Modifier.fillMaxSize()) {
         // Official Miuix flowing-light background: visible behind the header at the top,
         // fading out as the user scrolls so the cards read on a plain surface.
         BgEffectBackground(
             modifier = Modifier.fillMaxSize(),
+            bgModifier = Modifier.layerBackdrop(backdrop),
             dynamicBackground = true,
             isFullSize = true,
             alpha = { 1f - scrollProgress },
@@ -160,6 +175,8 @@ fun AboutPage(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = innerPadding.calculateTopPadding(),
+                    start = innerPadding.calculateLeftPadding(layoutDirection),
+                    end = innerPadding.calculateRightPadding(layoutDirection),
                     bottom = innerPadding.calculateBottomPadding(),
                 ),
             ) {

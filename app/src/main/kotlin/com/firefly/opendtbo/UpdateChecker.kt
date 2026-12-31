@@ -85,34 +85,39 @@ object UpdateChecker {
         return parsed.first + DEV_SUFFIX + if (num == 0) "" else num.toString()
     }
 
-    /** 按渠道匹配发布条目：稳定版只看稳定版，开发版只看开发版。 */
+    /**
+     * 按渠道匹配发布条目：稳定版渠道只看稳定版；开发版渠道同时接受开发版
+     * 与稳定版，避免开发版用户永远收不到稳定版更新提示。
+     */
     fun matchesChannel(version: String, channel: UpdateChannel): Boolean =
-        isDevVersion(version) == (channel == UpdateChannel.DEV)
+        when (channel) {
+            UpdateChannel.STABLE -> !isDevVersion(version)
+            UpdateChannel.DEV -> true
+        }
 
     // ---- Primary: releases.atom (no rate limit) --------------------------------
 
     private fun checkAtom(channel: UpdateChannel): UpdateInfo? {
         val xml = fetch(ATOM_FEED) ?: return null
         val parser = Xml.newPullParser().apply { setInput(StringReader(xml)) }
-        var version: String? = null
+        // 逐 entry 收集字段；feed 覆盖全部历史 Release，因此不能只看第一条，
+        // 需扫描全部条目并保留渠道匹配范围内版本号最新的一个。
+        var tag: String? = null
         var title: String? = null
         var notes: StringBuilder? = null
         var link: String? = null
         var inEntry = false
+        var best: UpdateInfo? = null
 
         var event = parser.eventType
-        entryLoop@ while (event != XmlPullParser.END_DOCUMENT) {
+        while (event != XmlPullParser.END_DOCUMENT) {
             val name = parser.name
             when (event) {
                 XmlPullParser.START_TAG -> {
                     if (name == "entry") inEntry = true
-                    if (inEntry && name == "id" && version == null) {
+                    if (inEntry && name == "id" && tag == null) {
                         val text = parser.nextText().trim()
-                        text.substringAfterLast('/').let { tag ->
-                            parseTag(tag)?.let { (v, ch) ->
-                                if (ch == channel) version = displayVersion(tag)
-                            }
-                        }
+                        tag = text.substringAfterLast('/')
                     }
                     if (inEntry && name == "link" && link == null) {
                         val href = parser.getAttributeValue(null, "href")
@@ -123,10 +128,25 @@ object UpdateChecker {
                         notes = StringBuilder(parser.nextText().trim())
                     }
                 }
-                // The feed is newest-first; stop after the first entry matching the channel.
+                // Feed is newest-first; keep the newest matching entry across all items.
                 XmlPullParser.END_TAG -> if (name == "entry") {
-                    if (version != null) break@entryLoop
-                    version = null
+                    val t = tag
+                    if (t != null && matchesChannel(t, channel)) {
+                        val info = UpdateInfo(
+                            version = displayVersion(t),
+                            notes = plainText(
+                                notes?.toString()?.takeIf { it.isNotEmpty() }
+                                    ?: title ?: "暂无更新说明",
+                            ),
+                            releaseUrl = link ?: RELEASE_PAGE,
+                            downloadUrl = null, // "更新" opens the release page; user picks the APK there.
+                            channel = channel,
+                        )
+                        val cur = best
+                        // 同版本时保留先见者（feed 按发布时间倒序，即较新发布的）。
+                        if (cur == null || isNewer(info.version, cur.version, channel)) best = info
+                    }
+                    tag = null
                     title = null
                     notes = null
                     link = null
@@ -134,14 +154,7 @@ object UpdateChecker {
             }
             event = parser.next()
         }
-        val v = version ?: return null
-        return UpdateInfo(
-            version = v,
-            notes = plainText(notes?.toString()?.takeIf { it.isNotEmpty() } ?: title ?: "暂无更新说明"),
-            releaseUrl = link ?: RELEASE_PAGE,
-            downloadUrl = null, // "更新" opens the release page; user picks the APK there.
-            channel = channel,
-        )
+        return best
     }
 
     // ---- Fallback: REST API (rate-limited) ------------------------------------
@@ -151,7 +164,7 @@ object UpdateChecker {
         // Minimal manual extraction to avoid a kotlinx.serialization model here.
         val tag = regex(raw, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"") ?: return null
         val parsed = parseTag(tag) ?: return null
-        if (parsed.second != channel) return null
+        if (!matchesChannel(tag, channel)) return null
         val body = regex(raw, "\"body\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
             ?.replace("\\r\\n", "\n")
             ?.replace("\\n", "\n")
@@ -201,7 +214,8 @@ object UpdateChecker {
     /**
      * Compare dotted numeric versions (e.g. 2.01 vs 2.00).
      * 开发版与稳定版前三位相同、仅以 -dev 后缀区分，故同数字版本时开发版更新；
-     * 跨数字版本时按数值比较，不因渠道不同误判。
+     * 跨数字版本时按数值比较，不因渠道不同误判；开发版渠道接受稳定版候选，
+     * 但稳定版数字不高于当前开发版数字时（含同数字）不算新版本。
      */
     fun isNewer(
         candidate: String,
