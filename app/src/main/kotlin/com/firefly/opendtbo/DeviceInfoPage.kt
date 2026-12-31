@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
+import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -82,7 +83,7 @@ fun DeviceInfoPage(
                     SmallTitle(text = groupTitle)
                 }
                 item(key = "card_$groupTitle") {
-                    Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                         entries.forEach { entry ->
                             BasicComponent(
                                 title = entry.label,
@@ -156,7 +157,7 @@ fun SettingsPage(
     ) {
         item {
             SmallTitle(text = "外观")
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 if (useGlassDropdown) {
                     GlassDropdownPreference(
                         backdrop = dropdownBackdrop,
@@ -210,7 +211,7 @@ fun SettingsPage(
         }
         item {
             SmallTitle(text = "更新")
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 if (useGlassDropdown) {
                     GlassDropdownPreference(
                         backdrop = dropdownBackdrop,
@@ -240,7 +241,7 @@ fun SettingsPage(
         }
         item {
             SmallTitle(text = "其他")
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 ArrowPreference(
                     title = "关于",
                     summary = "GitHub @${AboutInfo.GITHUB_USER} · 开源许可",

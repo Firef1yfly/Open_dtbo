@@ -52,8 +52,14 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
+import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -114,14 +120,14 @@ private enum class Page(val label: String, val icon: ImageVector) {
     Settings("设置", MiuixIcons.Symbol.Settings.toImageVector()),
 }
 
-/** 更新 APK 应用内下载流程状态。 */
+/** 更新 APK 应用内下载流程状态；每个状态都记录所属的发布版本，防止跨版本误用。 */
 private sealed interface UpdateDownloadState {
     data object Idle : UpdateDownloadState
 
     /** [percent] 为 0..100；总大小未知时为 -1（显示不定进度）。 */
-    data class Downloading(val percent: Int) : UpdateDownloadState
-    data class Completed(val file: File) : UpdateDownloadState
-    data class Failed(val message: String) : UpdateDownloadState
+    data class Downloading(val version: String, val percent: Int) : UpdateDownloadState
+    data class Completed(val version: String, val file: File) : UpdateDownloadState
+    data class Failed(val version: String, val message: String) : UpdateDownloadState
 }
 
 /**
@@ -134,13 +140,170 @@ private sealed interface UpdateDownloadState {
 private sealed interface Route : NavKey {
     @Serializable data object Main : Route
     @Serializable data object About : Route
-    @Serializable data object RefreshRate : Route
     @Serializable data object Dtbo : Route
     @Serializable data object DtboUnpack : Route
     @Serializable data object DtboPack : Route
     @Serializable data object DtboPackMenu : Route
     @Serializable data object LiveOcKoSelector : Route
     @Serializable data class DtboBackupDetail(val record: com.firefly.opendtbo.device.BackupRecord) : Route
+}
+
+
+/** 顶层弹窗：必须置于根 Scaffold 内以获得 LocalDialogStates/MiuixPopupHost 宿主。 */
+@Composable
+private fun TopLevelDialogs(
+    showBatteryWarning: Boolean,
+    onDismissBatteryWarning: () -> Unit,
+    blurBars: Boolean,
+    dialogBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
+    updateInfo: UpdateChecker.UpdateInfo?,
+    showUpdateDialog: Boolean,
+    onDismissUpdate: () -> Unit,
+    downloadState: UpdateDownloadState,
+    onCancelDownload: () -> Unit,
+    onStartDownload: (UpdateChecker.UpdateInfo) -> Unit,
+    onIgnoreUpdate: (String) -> Unit,
+    onInstallApk: (File) -> Unit,
+    onOpenReleasePage: (UpdateChecker.UpdateInfo) -> Unit,
+) {
+            AdaptiveDialog(
+                show = showBatteryWarning,
+                title = "电池与充电（实验性功能）风险警告",
+                summary = "这是实验性功能，尚不充分验证。本页直接修改电池与充电的底层节点（关机电压、充电电流、温控等）及 dtbo 设备树，属于系统级写操作。错误的数值可能导致续航异常、充电停止、黑屏或无法开机，且可能失去保修。请务必确认：已了解风险、已备份原厂镜像、已备好救砖手段（fastboot / 9008）。",
+                onDismissRequest = onDismissBatteryWarning,
+                blur = blurBars,
+                backdrop = dialogBackdrop,
+            ) {
+                Row(horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(
+                        text = "我知道了",
+                        onClick = onDismissBatteryWarning,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                    )
+                }
+            }
+
+            // Update prompt: shows the release notes with 忽略 / 更新 actions.
+            // 忽略 persists the version so it won't be shown again until the next release.
+            // 确认「更新」后在应用内以多线程分段下载 APK（不再跳转浏览器），展示
+            // 进度条；完成后点「安装」拉起系统安装器，失败可重试。
+            // 模糊开启时走 KSU 式玻璃弹窗，关闭时回退原版 WindowDialog。
+            updateInfo?.let { info ->
+                // 只采用属于当前版本的下载状态，避免换版本后显示旧任务的结果。
+                val rawState = downloadState
+                val dl = when (rawState) {
+                    is UpdateDownloadState.Downloading ->
+                        if (rawState.version == info.version) rawState else UpdateDownloadState.Idle
+                    is UpdateDownloadState.Completed ->
+                        if (rawState.version == info.version) rawState else UpdateDownloadState.Idle
+                    is UpdateDownloadState.Failed ->
+                        if (rawState.version == info.version) rawState else UpdateDownloadState.Idle
+                    UpdateDownloadState.Idle -> UpdateDownloadState.Idle
+                }
+                AdaptiveDialog(
+                    show = showUpdateDialog,
+                    title = "发现新版本 ${info.version}",
+                    summary = when (dl) {
+                        is UpdateDownloadState.Downloading ->
+                            if (dl.percent >= 0) "正在下载 ${dl.percent}%"
+                            else "正在下载…"
+                        is UpdateDownloadState.Completed -> "下载完成，点击安装"
+                        is UpdateDownloadState.Failed -> "下载失败：${dl.message}"
+                        else -> "当前版本 ${BuildConfig.VERSION_NAME} · 是否更新到 ${info.version}？"
+                    },
+                    onDismissRequest = onDismissUpdate,
+                    blur = blurBars,
+                    backdrop = dialogBackdrop,
+                ) {
+                    Column {
+                        Text(
+                            text = "更新内容",
+                            style = MiuixTheme.textStyles.title3,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                        Text(
+                            text = info.notes,
+                            style = MiuixTheme.textStyles.body2,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(bottom = if (dl is UpdateDownloadState.Downloading) 20.dp else 12.dp),
+                        )
+                        // 下载中：不定/确定进度条；总大小未知（percent=-1）时走不定态。
+                        if (dl is UpdateDownloadState.Downloading) {
+                            LinearProgressIndicator(
+                                progress = dl.percent.takeIf { it >= 0 }?.let { it / 100f },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 16.dp),
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.SpaceBetween) {
+                            when (dl) {
+                                is UpdateDownloadState.Downloading -> {
+                                    TextButton(
+                                        text = "取消",
+                                        onClick = {
+                                            onCancelDownload()
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                is UpdateDownloadState.Completed -> {
+                                    TextButton(
+                                        text = "安装",
+                                        onClick = {
+                                            onInstallApk(dl.file)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                                    )
+                                }
+                                is UpdateDownloadState.Failed -> {
+                                    Text(
+                                        text = "请检查网络连接后重试；持续失败可到项目 Release 页面手动下载。",
+                                        style = MiuixTheme.textStyles.footnote1,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.padding(bottom = 12.dp),
+                                    )
+                                    Row(horizontalArrangement = Arrangement.SpaceBetween) {
+                                        TextButton(
+                                            text = "打开发布页",
+                                            onClick = { onOpenReleasePage(info) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Spacer(Modifier.width(20.dp))
+                                        TextButton(
+                                            text = "重试",
+                                            onClick = { onStartDownload(info) },
+                                            modifier = Modifier.weight(1f),
+                                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    TextButton(
+                                        text = "忽略",
+                                        onClick = {
+                                            onIgnoreUpdate(info.version)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(Modifier.width(20.dp))
+                                    TextButton(
+                                        text = "更新",
+                                        onClick = { onStartDownload(info) },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 }
 
 @Composable
@@ -184,8 +347,11 @@ fun MiuixDemoApp() {
     var updateInfo by remember { mutableStateOf<UpdateChecker.UpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var ignoredVersion by remember { mutableStateOf<String?>(null) }
-    // 应用内下载状态：null=未开始；Downloading/Completed/Failed 驱动弹窗按钮与进度条。
+    // 应用内下载状态：与版本绑定，驱动弹窗按钮与进度条。
     var downloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
+    // 当前下载任务：下载/取消都以 Job + session 为准，旧任务的结果不会写回 UI。
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var downloadSession by remember { mutableStateOf<UpdateDownloadSession?>(null) }
     val updateApkDir = remember { File(context.filesDir, "update") }
     // 首页绿色卡片下的小字：检查更新结果（启动静默检查，卡片点击已改为进入 DTBO 分区管理）。
     var updateStatus by remember { mutableStateOf("") }
@@ -229,8 +395,20 @@ fun MiuixDemoApp() {
         )
     }
 
-    // 应用内更新下载：确认弹窗后直接下载新 APK（多线程分段加速），完成后
-    // 引导安装；失败可重试，可随时取消。下载期间保持弹窗打开展示进度。
+    // 取消当前下载任务：取消 session（断开连接）并取消协程；UI 状态由调用方决定。
+    fun cancelUpdateDownload() {
+        downloadSession?.cancel()
+        downloadJob?.cancel()
+        downloadJob = null
+    }
+
+    // 仅当该任务仍是当前任务时才写回状态，避免已取消/被替换的旧任务回来后污染 UI。
+    fun updateStateIfCurrent(session: UpdateDownloadSession, state: UpdateDownloadState) {
+        if (downloadSession === session) downloadState = state
+    }
+
+    // 应用内更新下载：确认弹窗后直接下载新 APK（多线程分段加速），完成后引导
+    // 安装；失败可重试，可随时取消。同一时刻只保留一个任务，新任务先取消旧任务。
     fun startUpdateDownload(info: UpdateChecker.UpdateInfo) {
         val url = info.downloadUrl ?: info.apkUrl ?: run {
             // 拿不到直链时退回浏览器打开 Release 页。
@@ -238,38 +416,79 @@ fun MiuixDemoApp() {
             showUpdateDialog = false
             return
         }
-        downloadState = UpdateDownloadState.Downloading(0)
-        scope.launch {
+        // 旧任务先取消并等它真正退出（释放连接与临时文件），再启动新任务。
+        val previous = downloadJob
+        cancelUpdateDownload()
+        downloadSession = null
+        val session = UpdateDownloadSession(url, File(updateApkDir, "${info.version}.apk"))
+        downloadSession = session
+        downloadState = UpdateDownloadState.Downloading(info.version, percent = 0)
+        val job = scope.launch {
+            // 等旧任务收尾，避免两个任务同时操作同一临时文件或覆盖进度。
+            runCatching { previous?.join() }
+            // 等待期间可能已被取消（用户点取消或又启动新任务）。
+            if (downloadSession !== session) return@launch
             try {
-                val file = UpdateDownloader.download(
-                    url,
-                    File(updateApkDir, "${info.version}.apk"),
-                )
-                downloadState = UpdateDownloadState.Completed(file)
+                val file = session.run()
+                if (downloadSession === session) {
+                    downloadState = UpdateDownloadState.Completed(info.version, file)
+                }
+            } catch (e: CancellationException) {
+                // 用户取消或任务被替换：由取消方负责复位状态，这里不写回。
+                throw e
             } catch (t: Throwable) {
-                downloadState = UpdateDownloadState.Failed(t.message ?: "下载失败")
+                updateStateIfCurrent(
+                    session,
+                    UpdateDownloadState.Failed(info.version, t.message ?: "下载失败"),
+                )
+            } finally {
+                if (downloadSession === session) downloadJob = null
             }
         }
+        downloadJob = job
     }
 
-    // 弹窗打开或换新版本时复位下载状态。
-    LaunchedEffect(updateInfo, showUpdateDialog) {
-        if (updateInfo != null && !showUpdateDialog) {
-            if (downloadState is UpdateDownloadState.Downloading) UpdateDownloader.cancel()
+    // 更新信息变化（换到另一版本）或弹窗关闭时，取消不再匹配的下载任务并复位状态。
+    // 弹窗关闭仅隐藏 UI，不打断已开始的下载；只有版本变更才取消。
+    LaunchedEffect(updateInfo) {
+        val current = downloadState
+        val runningVersion = when (current) {
+            is UpdateDownloadState.Downloading -> current.version
+            is UpdateDownloadState.Completed -> current.version
+            is UpdateDownloadState.Failed -> current.version
+            UpdateDownloadState.Idle -> null
+        }
+        val newVersion = updateInfo?.version
+        if (runningVersion != null && runningVersion != newVersion) {
+            cancelUpdateDownload()
+            downloadSession = null
             downloadState = UpdateDownloadState.Idle
         }
     }
 
-    // 进度轮询：UpdateDownloader.progress 是瞬态 AtomicLong，这里用低频帧
-    // 拉取驱动重组（下载中每 100ms 足够，无需流式回调）。
-    LaunchedEffect(downloadState) {
+    // 进度轮询：以「是否处于下载中」为稳定 key，避免百分比变化反复重启协程；
+    // 下载中每 100ms 读取当前 session 的进度换算百分比。
+    LaunchedEffect(downloadState is UpdateDownloadState.Downloading) {
         while (downloadState is UpdateDownloadState.Downloading) {
-            val total = UpdateDownloader.totalBytes
-            val p = UpdateDownloader.progress.get()
+            val session = downloadSession
+            val current = downloadState
+            if (session == null || current !is UpdateDownloadState.Downloading) break
+            val total = session.totalBytes
+            val p = session.downloadedBytes.get()
             downloadState = UpdateDownloadState.Downloading(
-                if (total > 0) (p * 100f / total).toInt().coerceIn(0, 100) else -1,
+                current.version,
+                percent = if (total > 0) (p * 100f / total).toInt().coerceIn(0, 100) else -1,
             )
-            kotlinx.coroutines.delay(100)
+            delay(100)
+        }
+    }
+
+    // Activity/Composition 销毁时同步取消下载 session（断开连接、清理半成品），
+    // 仅取消 Compose 协程无法打断阻塞中的网络读取。
+    DisposableEffect(Unit) {
+        onDispose {
+            downloadSession?.cancel()
+            downloadJob?.cancel()
         }
     }
 
@@ -360,10 +579,11 @@ fun MiuixDemoApp() {
         // layerBackdrop），弹窗玻璃采样同一内容源；模糊关闭时 GlassDialog
         // 回退为不透明弹窗。
         val dialogBackdrop = rememberLayerBackdrop()
+        val glassEnabled = glassEffect && blurBars && isRuntimeShaderSupported()
 
-        // Predictive-back toggle: NavDisplay drives the preview through the dispatcher in
-        // LocalNavigationEventDispatcherOwner. When the toggle is off we give it a disabled
-        // child dispatcher (back falls through to the plain BackHandler below).
+        // Predictive-back toggle: 开启时为 NavDisplay 提供独立子 dispatcher 驱动跟手预览；
+        // 关闭时直接让 NavDisplay 使用父 dispatcher（不依赖 disabled child 的下沉语义），
+        // 由 NavDisplay.onBack 处理普通返回。
         val parentOwner = LocalNavigationEventDispatcherOwner.current
         val scopedOwner = remember(parentOwner) {
             val parent = parentOwner?.navigationEventDispatcher
@@ -376,13 +596,13 @@ fun MiuixDemoApp() {
         }
         if (scopedOwner != null) {
             SideEffect {
-                scopedOwner.navigationEventDispatcher.isEnabled = predictiveBackEnabled
+                scopedOwner.navigationEventDispatcher.isEnabled = true
             }
             DisposableEffect(scopedOwner) {
                 onDispose { scopedOwner.navigationEventDispatcher.dispose() }
             }
         }
-        val navBackOwner = if (predictiveBackEnabled) scopedOwner ?: parentOwner else scopedOwner
+        val navBackOwner = if (predictiveBackEnabled) scopedOwner ?: parentOwner else parentOwner
         val navContent: @Composable () -> Unit = {
             NavDisplay(
                 backStack = backStack,
@@ -397,10 +617,9 @@ fun MiuixDemoApp() {
             ) {
                 entry<Route.Main> {
                     MainScreen(
-                        currentPage = currentPage,
-                        onPageChange = { currentPage = it },
-                        onOpenRefreshRate = { navController.push(Route.RefreshRate) },
-                        onOpenDtbo = { navController.push(Route.Dtbo) },
+                         currentPage = currentPage,
+                         onPageChange = { currentPage = it },
+                         onOpenDtbo = { navController.push(Route.Dtbo) },
                         onOpenUnpack = { navController.push(Route.DtboUnpack) },
                         onOpenPack = { navController.push(Route.DtboPack) },
                         onOpenLiveOcKoSelector = { m ->
@@ -458,15 +677,6 @@ fun MiuixDemoApp() {
                         rootRecheckResult = rootRecheckResult,
                         onRecheckRoot = ::recheckRoot,
                     )
-                }
-                entry<Route.RefreshRate> {
-                    SubScreen(
-                        glass = glassEffect && blurBars && isRuntimeShaderSupported(),
-                        dialogBackdrop = dialogBackdrop,
-                        title = "刷新率管理",
-                        onBack = { navController.pop() },
-                        blurBars = blurBars,
-                    ) { padding -> RefreshRatePage(innerPadding = padding) }
                 }
                 entry<Route.Dtbo> {
                     SubScreen(
@@ -571,147 +781,76 @@ fun MiuixDemoApp() {
             androidx.compose.runtime.CompositionLocalProvider(
                 LocalDialogBackdrop provides dialogBackdrop,
                 LocalBlurEnabled provides blurBars,
-                content = navContent,
-            )
-        }
-        if (navBackOwner != null) {
-            androidx.compose.runtime.CompositionLocalProvider(
-                LocalNavigationEventDispatcherOwner provides navBackOwner,
-                content = wrappedNavContent,
-            )
-        } else {
-            wrappedNavContent()
-        }
-
-        // When predictive preview is off, NavDisplay's handler is disabled; a plain
-        // BackHandler keeps返回 working (without the finger-follow preview).
-        if (!predictiveBackEnabled) {
-            BackHandler(enabled = backStack.size > 1) { navController.pop() }
-        }
-        // Back on the tab host returns to the first tab instead of exiting.
-        BackHandler(enabled = backStack.size == 1 && currentPage != Page.Device) {
-            currentPage = Page.Device
-        }
-
-        // 电池页首次进入警告：修改充电/电池节点有风险，先让用户确认。
-        // 模糊开启时走 KSU 式玻璃弹窗，关闭时回退原版 WindowDialog。
-        AdaptiveDialog(
-            show = showBatteryWarning,
-            title = "电池与充电（实验性功能）风险警告",
-            summary = "这是实验性功能，尚不充分验证。本页直接修改电池与充电的底层节点（关机电压、充电电流、温控等）及 dtbo 设备树，属于系统级写操作。错误的数值可能导致续航异常、充电停止、黑屏或无法开机，且可能失去保修。请务必确认：已了解风险、已备份原厂镜像、已备好救砖手段（fastboot / 9008）。",
-            onDismissRequest = { showBatteryWarning = false },
-            blur = blurBars,
-            backdrop = dialogBackdrop,
-        ) {
-            Row(horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(
-                    text = "我知道了",
-                    onClick = { showBatteryWarning = false },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
-            }
-        }
-
-        // Update prompt: shows the release notes with 忽略 / 更新 actions.
-        // 忽略 persists the version so it won't be shown again until the next release.
-        // 确认「更新」后在应用内以多线程分段下载 APK（不再跳转浏览器），展示
-        // 进度条；完成后点「安装」拉起系统安装器，失败可重试。
-        // 模糊开启时走 KSU 式玻璃弹窗，关闭时回退原版 WindowDialog。
-        updateInfo?.let { info ->
-            val dl = downloadState
-            AdaptiveDialog(
-                show = showUpdateDialog,
-                title = "发现新版本 ${info.version}",
-                summary = when (dl) {
-                    is UpdateDownloadState.Downloading ->
-                        if (dl.percent >= 0) "正在下载 ${dl.percent}%"
-                        else "正在下载…"
-                    is UpdateDownloadState.Completed -> "下载完成，点击安装"
-                    is UpdateDownloadState.Failed -> "下载失败：${dl.message}"
-                    else -> "当前版本 ${BuildConfig.VERSION_NAME} · 是否更新到 ${info.version}？"
-                },
-                onDismissRequest = {
-                    if (dl is UpdateDownloadState.Downloading) UpdateDownloader.cancel()
-                    showUpdateDialog = false
-                },
-                blur = blurBars,
-                backdrop = dialogBackdrop,
+                com.firefly.opendtbo.ui.theme.LocalGlassEffectEnabled provides glassEnabled,
+                com.firefly.opendtbo.ui.component.LocalPageBackdrop provides dialogBackdrop,
             ) {
-                Column {
-                    Text(
-                        text = "更新内容",
-                        style = MiuixTheme.textStyles.title3,
-                        modifier = Modifier.padding(bottom = 6.dp),
-                    )
-                    Text(
-                        text = info.notes,
-                        style = MiuixTheme.textStyles.body2,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 220.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(bottom = 12.dp),
-                    )
-                    // 下载中：不定/确定进度条；总大小未知（percent=-1）时走不定态。
-                    if (dl is UpdateDownloadState.Downloading) {
-                        LinearProgressIndicator(
-                            progress = {
-                                if (dl.percent >= 0) dl.percent / 100f else 0f
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.SpaceBetween) {
-                        when (dl) {
-                            is UpdateDownloadState.Downloading -> {
-                                TextButton(
-                                    text = "取消",
-                                    onClick = {
-                                        UpdateDownloader.cancel()
-                                        downloadState = UpdateDownloadState.Idle
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            is UpdateDownloadState.Completed -> {
-                                TextButton(
-                                    text = "安装",
-                                    onClick = {
-                                        UpdateDownloader.installApk(context, dl.file)
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                                )
-                            }
-                            is UpdateDownloadState.Failed -> {
-                                TextButton(
-                                    text = "重试",
-                                    onClick = { startUpdateDownload(info) },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            else -> {
-                                TextButton(
-                                    text = "忽略",
-                                    onClick = {
-                                        ignoredVersion = info.version
-                                        showUpdateDialog = false
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Spacer(Modifier.width(20.dp))
-                                TextButton(
-                                    text = "更新",
-                                    onClick = { startUpdateDownload(info) },
-                                    modifier = Modifier.weight(1f),
-                                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                                )
-                            }
-                        }
-                    }
+                // 对齐 KernelSU：页面 backdrop 只在 navDisplay 外层挂一次，
+                // 内层页面（MainScreen/SubScreen）不得重复 layerBackdrop(same backdrop)，
+                // 否则 NavDisplay 返回过渡时前后两页并存会造成同一 backdrop 嵌套录制、
+                // 画面卡死在二级页。
+                Box(
+                    Modifier.fillMaxSize().then(
+                        if (glassEnabled) Modifier.layerBackdrop(dialogBackdrop) else Modifier,
+                    ),
+                ) {
+                    navContent()
                 }
             }
+        }
+        // 根层 Scaffold（对齐 KernelSU 的 MainActivity）：只有它保留默认
+        // MiuixPopupHost 并成为 LocalRootDialogStates；内层各 Scaffold 一律
+        // 传 popupHost = {}，使 GlassDialog/OverlayDialog 统一注册到根层渲染，
+        // 否则弹窗注册到内层 Scaffold 的私有 dialogStates 会导致不显示。
+        Scaffold(
+            containerColor = MiuixTheme.colorScheme.surface,
+        ) {
+            // 返回处理对齐 KernelSU 的 MainScreenBackHandler：
+            // - 二级/三级页的返回完全交给 NavDisplay 的 onBack（含预测返回预览）；
+            // - 仅当处于主页且不在第一个 tab 时，注册一个 NavigationBackHandler
+            //   把当前 tab 切回「设备信息」，不再额外注册 BackHandler 与 NavDisplay 竞争，
+            //   避免返回手势失效或一次返回被消费两次。
+            MainTabBackHandler(
+                isAtMainRoot = backStack.size == 1,
+                isFirstTab = currentPage == Page.Device,
+                onResetToFirstTab = { currentPage = Page.Device },
+            )
+            val ownedNavContent: @Composable () -> Unit = {
+                if (navBackOwner != null) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalNavigationEventDispatcherOwner provides navBackOwner,
+                        content = wrappedNavContent,
+                    )
+                } else {
+                    wrappedNavContent()
+                }
+            }
+            ownedNavContent()
+            // 顶层弹窗必须位于根 Scaffold 的 LocalDialogStates / LocalRootDialogStates
+            // 作用域内，GlassDialog（OverlayDialog）注册的 dialogState 才会由根层
+            // MiuixPopupHost 渲染；放在 Scaffold 外会注册到无宿主的默认空列表。
+            TopLevelDialogs(
+                showBatteryWarning = showBatteryWarning,
+                onDismissBatteryWarning = { showBatteryWarning = false },
+                blurBars = glassEnabled,
+                dialogBackdrop = dialogBackdrop,
+                updateInfo = updateInfo,
+                showUpdateDialog = showUpdateDialog,
+                onDismissUpdate = { showUpdateDialog = false },
+                downloadState = downloadState,
+                onCancelDownload = {
+                    cancelUpdateDownload()
+                    downloadSession?.cancel()
+                    downloadSession = null
+                    downloadState = UpdateDownloadState.Idle
+                },
+                onStartDownload = { info -> startUpdateDownload(info) },
+                onIgnoreUpdate = { version ->
+                    ignoredVersion = version
+                    showUpdateDialog = false
+                },
+                onInstallApk = { file -> UpdateDownloadSession.installApk(context, file) },
+                onOpenReleasePage = { info -> UpdateChecker.openUpdate(context, info) },
+            )
         }
 
         // 欢迎流程覆盖层：需要显示时走欢迎/协议/自检/快照流程，完成后淡出进入主界面。
@@ -735,6 +874,26 @@ fun MiuixDemoApp() {
             }
         }
     }
+}
+
+/** Theme/translucent styling shared by the frosted top and bottom bars. */
+/**
+ * 主页非首 tab 时的返回处理：仅此时启用，把 tab 切回「设备信息」。
+ * 二级页返回由 NavDisplay 的 onBack 处理，不与此 handler 竞争。
+ */
+@Composable
+private fun MainTabBackHandler(
+    isAtMainRoot: Boolean,
+    isFirstTab: Boolean,
+    onResetToFirstTab: () -> Unit,
+) {
+    val enabled = isAtMainRoot && !isFirstTab
+    val navEventState = rememberNavigationEventState(NavigationEventInfo.None)
+    NavigationBackHandler(
+        state = navEventState,
+        isBackEnabled = enabled,
+        onBackCompleted = onResetToFirstTab,
+    )
 }
 
 /** Theme/translucent styling shared by the frosted top and bottom bars. */
@@ -788,7 +947,6 @@ private class BarStyle(
 private fun MainScreen(
     currentPage: Page,
     onPageChange: (Page) -> Unit,
-    onOpenRefreshRate: () -> Unit,
     onOpenDtbo: () -> Unit,
     onOpenUnpack: () -> Unit,
     onOpenPack: () -> Unit,
@@ -821,6 +979,7 @@ private fun MainScreen(
     val scrollBehavior = key(currentPage) { MiuixScrollBehavior() }
 
     Scaffold(
+        popupHost = {},
         topBar = {
             if (glassEffect && blurBars && isRuntimeShaderSupported()) {
                 // KSU 同款玻璃顶栏：progressiveBlur 随滚动渐显，backdrop 采样页面内容。
@@ -880,8 +1039,7 @@ private fun MainScreen(
                                 )
                                 Text(
                                     text = page.label,
-                                    fontSize = 11.sp,
-                                    lineHeight = 14.sp,
+                                    style = MiuixTheme.textStyles.footnote2,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Visible,
@@ -919,7 +1077,6 @@ private fun MainScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .layerBackdrop(bar.backdrop)
-                .layerBackdrop(dialogBackdrop)
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
                 .background(MiuixTheme.colorScheme.surface),
         ) {
@@ -999,7 +1156,6 @@ private fun MainScreen(
                         )
                         Page.Screen -> ScreenPage(
                             innerPadding = innerPadding,
-                            onOpenRefreshRate = onOpenRefreshRate,
                         )
                         Page.Battery -> BatteryPage(innerPadding = innerPadding)
                         Page.LiveOc -> LiveOcPage(
@@ -1045,6 +1201,7 @@ private fun SubScreen(
 ) {
     val bar = rememberBarStyle(blurBars)
     Scaffold(
+        popupHost = {},
         topBar = {
             if (glass && isRuntimeShaderSupported()) {
                 // 玻璃二级顶栏 + 玻璃返回按钮（KSU 同款）。
@@ -1082,7 +1239,6 @@ private fun SubScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .layerBackdrop(bar.backdrop)
-                .layerBackdrop(dialogBackdrop)
                 .background(MiuixTheme.colorScheme.surface),
         ) {
             content(innerPadding)

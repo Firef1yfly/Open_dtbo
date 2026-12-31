@@ -26,7 +26,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -61,7 +63,7 @@ fun RefreshRatePage(innerPadding: PaddingValues) {
         ) {
             item(key = "rr_empty") {
                 SmallTitle(text = "刷新率")
-                Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Text(
                         text = AppState.dtboLoadState
                             ?: "未在当前 DTBO 镜像中识别到可调面板参数；该机型可能不使用高通 DSI 面板属性。",
@@ -117,11 +119,29 @@ private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) 
         modifier = Modifier.fillMaxWidth(),
         contentPadding = innerPadding,
     ) {
+        // 风险提示放在编辑区顶部：改动不会立即改变实时刷新率，
+        // 需打包刷入并按设备流程重启后生效；参数不匹配可能黑屏。
+        item(key = "rr_risk_notice") {
+            Card(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                colors = CardDefaults.defaultColors(
+                    color = MiuixTheme.colorScheme.errorContainer,
+                    contentColor = MiuixTheme.colorScheme.onErrorContainer,
+                ),
+            ) {
+                Text(
+                    text = "以下改动仅暂存在内存中，不会立即改变当前刷新率。需到「DTBO 分区」打包刷入并重启后才生效；档位或时钟与原厂面板不匹配可能导致黑屏，操作前请确认已备份原厂镜像并备好恢复手段。",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+        }
         item(key = "panel_title") {
             SmallTitle(text = "面板")
         }
         item(key = "panel_card") {
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 BasicComponent(title = "面板名称", summary = tuning.panelName)
                 if (tuning.width > 0 && tuning.height > 0) {
                     BasicComponent(title = "分辨率", summary = "${tuning.width} × ${tuning.height}")
@@ -135,7 +155,7 @@ private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) 
                 SmallTitle(text = "DFPS 档位")
             }
             item(key = "dfps_card") {
-                Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     dfps.forEachIndexed { index, value ->
                         ArrowPreference(
                             title = "档位 ${index + 1}",
@@ -173,7 +193,7 @@ private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) 
             }
         } else {
             item(key = "dfps_absent") {
-                Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     BasicComponent(
                         title = "DFPS 档位",
                         summary = "当前面板未声明 qcom,dsi-supported-dfps-list",
@@ -187,7 +207,7 @@ private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) 
                 SmallTitle(text = "时序子节点")
             }
             item(key = "timing_card") {
-                Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     timings.forEach { t ->
                         ArrowPreference(
                             title = t.label,
@@ -214,7 +234,7 @@ private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) 
             SmallTitle(text = "最高刷新率")
         }
         item(key = "rate_card") {
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 ArrowPreference(
                     title = "面板帧率",
                     summary = "${framerate}Hz",
@@ -228,7 +248,7 @@ private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) 
             SmallTitle(text = "面板频率")
         }
         item(key = "clock_card") {
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 if (originalClockrate > 0 || clockrate > 0) {
                     ArrowPreference(
                         title = "时钟频率",

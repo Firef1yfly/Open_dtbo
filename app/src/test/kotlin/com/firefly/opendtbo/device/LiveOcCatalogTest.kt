@@ -2,6 +2,7 @@ package com.firefly.opendtbo.device
 
 import com.firefly.opendtbo.AppSettings
 import com.firefly.opendtbo.UpdateChecker
+import com.firefly.opendtbo.UpdateDownloadSession
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -304,5 +305,46 @@ class LiveOcCatalogTest {
         assertEquals(listOf("ver", "exp", "dep"), sorted.map { it.id }, "verified 应首选，其后 experimental，最后 deprecated")
         val match = LiveOcCatalog.match(catalog, "onyx", "k1")
         assertEquals("ver", match.entry?.id, "内核精确匹配时应默认选中 verified 条目")
+    }
+
+    @Test
+    fun contentRangeTotalParsing() {
+        assertEquals(12345L, UpdateDownloadSession.parseTotalFromContentRange("bytes 0-0/12345"))
+        assertEquals(7L, UpdateDownloadSession.parseTotalFromContentRange("bytes 100-200/7"))
+        assertEquals(-1L, UpdateDownloadSession.parseTotalFromContentRange(null))
+        assertEquals(-1L, UpdateDownloadSession.parseTotalFromContentRange("garbage"))
+        assertEquals(-1L, UpdateDownloadSession.parseTotalFromContentRange("bytes 0-0/*"))
+        assertTrue(UpdateDownloadSession.isContentRangeMatching("bytes 0-1023/4096", 0, 1023, 4096))
+        assertFalse(UpdateDownloadSession.isContentRangeMatching("bytes 0-1023/4096", 0, 1023, 8192))
+        assertFalse(UpdateDownloadSession.isContentRangeMatching("bytes 0-1023/*", 0, 1023, 4096))
+        assertFalse(UpdateDownloadSession.isContentRangeMatching("bytes 0-1022/4096", 0, 1023, 4096))
+    }
+
+    @Test
+    fun adaptiveThreadCountRespectsLimits() {
+        assertEquals(0, UpdateDownloadSession.threadCountFor(256 * 1024L))
+        assertEquals(2, UpdateDownloadSession.threadCountFor(1024 * 1024L))
+        assertEquals(8, UpdateDownloadSession.threadCountFor(4 * 1024 * 1024L))
+        // 常见 33MB APK 达到 32 线程上限，每段约 1MB。
+        assertEquals(32, UpdateDownloadSession.threadCountFor(33 * 1024 * 1024L))
+        assertEquals(32, UpdateDownloadSession.threadCountFor(200 * 1024 * 1024L))
+        // 超长文件（Long）不因 toInt 截断而得到错误线程数。
+        assertEquals(32, UpdateDownloadSession.threadCountFor(Long.MAX_VALUE / 4))
+    }
+
+    @Test
+    fun updateInfoExposesApkUrlFromTag() {
+        val info = UpdateChecker.UpdateInfo(
+            version = "2.21",
+            notes = "",
+            releaseUrl = "",
+            tag = "v2.21",
+            downloadUrl = null,
+        )
+        assertEquals(
+            "https://github.com/Firef1yfly/Open_dtbo/releases/download/v2.21/app-debug.apk",
+            info.apkUrl,
+        )
+        assertNull(info.copy(tag = null).apkUrl)
     }
 }

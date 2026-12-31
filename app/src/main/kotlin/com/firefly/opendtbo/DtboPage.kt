@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
@@ -36,7 +37,7 @@ fun DtboPage(
             SmallTitle(text = "分区")
         }
         item(key = "dump_card") {
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 when {
                     dump != null -> {
                         BasicComponent(title = "来源分区", summary = dump.node)
@@ -71,7 +72,7 @@ fun DtboPage(
                 SmallTitle(text = "打包")
             }
             item(key = "pack_card") {
-                Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     ArrowPreference(
                         title = "DTBO分区管理",
                         summary = "备份、打包与刷入 DTBO 分区",
@@ -84,7 +85,7 @@ fun DtboPage(
                 SmallTitle(text = "解包")
             }
             item(key = "unpack_card") {
-                Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     ArrowPreference(
                         title = "查看解包结果",
                         summary = "AVB 校验、分区镜像与表项概要",

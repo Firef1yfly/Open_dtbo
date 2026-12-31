@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import com.firefly.opendtbo.device.BackupRecord
@@ -23,7 +24,7 @@ fun DtboBackupDetailPage(innerPadding: PaddingValues, record: BackupRecord) {
             SmallTitle(text = "备份详情")
         }
         item(key = "detail_card") {
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 BasicComponent(title = "名称", summary = record.name)
                 BasicComponent(title = "时间", summary = record.timeText)
                 BasicComponent(title = "改动项目", summary = record.changes)

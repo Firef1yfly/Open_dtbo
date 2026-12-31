@@ -47,7 +47,11 @@ object SelfCheckRunner {
     }
 
     private fun checkDtboWritable(): SelfCheckItem {
-        val node = DeviceInfoCollector.dtboNode()
+        val node = try {
+            DeviceInfoCollector.requireDtboNode()
+        } catch (e: IllegalStateException) {
+            return SelfCheckItem("DTBO 可写性", e.message ?: "槽位无法确定", SelfCheckStatus.ERROR)
+        }
         val ro = su("blockdev", "--getro", node)
         return when (ro) {
             "0" -> SelfCheckItem("DTBO 可写性", "当前槽分区可读写（$node）", SelfCheckStatus.PASS)

@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
@@ -28,7 +29,7 @@ fun DtboUnpackPage(innerPadding: PaddingValues) {
         if (dump == null) {
             item(key = "unpack_empty") {
                 SmallTitle(text = "解包")
-                Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Text(
                         text = AppState.dtboLoadState ?: "本次启动未能读取 dtbo 分区。",
                         style = MiuixTheme.textStyles.body2,
@@ -44,7 +45,7 @@ fun DtboUnpackPage(innerPadding: PaddingValues) {
             SmallTitle(text = "AVB 校验")
         }
         item(key = "avb_card") {
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 val info = avb
                 if (info == null) {
                     BasicComponent(title = "校验状态", summary = "计算中…")
@@ -91,7 +92,7 @@ fun DtboUnpackPage(innerPadding: PaddingValues) {
                     SmallTitle(text = "AVB 属性")
                 }
                 item(key = "avb_prop_card") {
-                    Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                         avbInfo.properties.forEach { (key, value) ->
                             BasicComponent(title = key.substringAfterLast('.'), summary = value)
                         }
@@ -103,7 +104,7 @@ fun DtboUnpackPage(innerPadding: PaddingValues) {
                     SmallTitle(text = "链式分区")
                 }
                 item(key = "avb_chain_card") {
-                    Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                         avbInfo.chainPartitions.forEach { name ->
                             BasicComponent(title = name, summary = "由该镜像继续校验")
                         }
@@ -116,7 +117,7 @@ fun DtboUnpackPage(innerPadding: PaddingValues) {
             SmallTitle(text = "分区镜像")
         }
         item(key = "table_card") {
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 BasicComponent(title = "来源分区", summary = dump.node)
                 BasicComponent(title = "大小", summary = formatBytes(dump.sizeBytes))
                 if (table == null) {

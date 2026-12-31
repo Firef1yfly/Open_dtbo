@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -39,10 +40,9 @@ fun LiveOcKoSelectorPage(
         }
         if (candidates.isEmpty()) {
             item(key = "ko_selector_empty") {
-                Card(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    colors = CardDefaults.defaultColors(),
-                ) {
+                GlassTextCard(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
                     BasicComponent(
                         title = "暂无同机型适配",
                         summary = match?.reason ?: "适配仓库中没有当前设备的 KO 版本",
@@ -52,9 +52,8 @@ fun LiveOcKoSelectorPage(
             return@LazyColumn
         }
         item(key = "ko_selector_list") {
-            Card(
+            GlassTextCard(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                colors = CardDefaults.defaultColors(),
             ) {
                 candidates.forEach { candidate ->
                     val kernelMatched = candidate.id == match?.entry?.id

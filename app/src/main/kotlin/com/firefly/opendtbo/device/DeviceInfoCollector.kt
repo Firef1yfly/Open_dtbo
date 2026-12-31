@@ -2,6 +2,7 @@ package com.firefly.opendtbo.device
 
 import android.os.Build
 import android.util.Log
+import com.firefly.opendtbo.BuildConfig
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -71,9 +72,12 @@ object DeviceInfoCollector {
     /** 强杀 su 及其子进程；Process.descendants() 为 API 34+，低版本反射不可用时退化为强杀主进程。 */
     private fun destroyTree(proc: Process) {
         try {
-            @Suppress("UNCHECKED_CAST")
-            (Process::class.java.getMethod("descendants").invoke(proc) as? List<Process>)
-                ?.forEach { it.destroyForcibly() }
+            // Process.descendants() 返回 java.util.stream.Stream<Process>，不是 List。
+            val stream = Process::class.java.getMethod("descendants").invoke(proc)
+                as? java.util.stream.Stream<*>
+            stream?.use { s ->
+                s.forEach { (it as? Process)?.destroyForcibly() }
+            }
         } catch (_: ReflectiveOperationException) {
             // API 33 无 descendants()，仅强杀主进程。
         }
@@ -155,6 +159,7 @@ object DeviceInfoCollector {
 
     /** 记录命令、退出码、耗时与输出尾部；管理命令低频执行，逐条记录便于定位 insmod 真实报错。 */
     private fun logSu(command: String, result: SuResult, error: Exception?) {
+        if (!BuildConfig.DEBUG) return
         val tail = result.output.trim().takeLast(LOG_TAIL_LIMIT)
         val err = error?.let { " ${it.javaClass.simpleName}: ${it.message}" }.orEmpty()
         val line = "su cmd=[$command] exit=${result.exitCode} outcome=${result.outcome} " +
@@ -168,7 +173,7 @@ object DeviceInfoCollector {
     }
 
     /** Executes a command as root via `su -c "<command>"`. Returns exit code, or -1 on failure. */
-    private fun suExit(vararg args: String): Int = suDetailed(*args).exitCode
+    internal fun suExit(vararg args: String): Int = suDetailed(*args).exitCode
 
     /** Executes a command as root via `su -c "<command>"`. Returns empty string on failure. */
     fun su(vararg args: String): String = suDetailed(*args).textOrEmpty
@@ -202,7 +207,10 @@ object DeviceInfoCollector {
      * 此时按 `ro.boot.slot` / 当前槽探测，并回退到实际存在的 `dtbo_a` / `dtbo_b` 节点；
      * 只有这些都不存在时才退到统一别名 `/dev/block/by-name/dtbo`。
      */
-    fun dtboNode(): String {
+    @Deprecated("改用 requireDtboNode() 交叉确认当前槽；避免按存在性猜测 a/b 槽。")
+    fun dtboNode(): String = requireDtboNode()
+
+    private fun legacyDtboNode(): String {
         val slotSuffix = su("getprop", "ro.boot.slot_suffix").trim()
         val slotIndex = su("getprop", "ro.boot.slot").trim()
         val candidates = buildList {
@@ -216,6 +224,46 @@ object DeviceInfoCollector {
             ?: "/dev/block/by-name/dtbo"
     }
 
+    /**
+     * 交叉确认当前 dtbo 节点：优先 `ro.boot.slot_suffix` / `ro.boot.slot`，
+     * 再查 `bootctl get-current-slot`，最后核对 cmdline 的 `androidboot.slot_suffix`。
+     * 无法唯一确定时不猜测 a/b 槽，抛异常阻止自动读写分区。
+     */
+    fun requireDtboNode(): String {
+        val suffix = su("getprop", "ro.boot.slot_suffix").trim().let {
+            if (it == "_a" || it == "_b") it
+            else if (it == "a" || it == "b") "_$it"
+            else ""
+        }
+        val fromBootctl = runCatching {
+            su("bootctl", "get-current-slot").trim().lowercase()
+        }.getOrDefault("").let { if (it == "0") "_a" else if (it == "1") "_b" else "" }
+        val fromCmdline = runCatching {
+            Regex("(?:androidboot\\.slot_suffix|slot_suffix)=([ab])")
+                .find(su("cat", "/proc/cmdline"))?.groupValues?.getOrNull(1)
+                ?.let { "_$it" } ?: ""
+        }.getOrDefault("")
+        // 交叉确认：所有非空来源必须一致；任一冲突即拒绝自动读写分区。
+        val sources = listOf(
+            "ro.boot.slot_suffix" to suffix,
+            "bootctl" to fromBootctl,
+            "cmdline" to fromCmdline,
+        ).filter { it.second.isNotEmpty() }
+        if (sources.isEmpty()) {
+            throw IllegalStateException("无法确定当前槽位（缺少 ro.boot.slot_suffix / bootctl / cmdline），已禁止自动读写分区")
+        }
+        val distinct = sources.map { it.second }.distinct()
+        if (distinct.size > 1) {
+            val detail = sources.joinToString(", ") { "${it.first}=${it.second}" }
+            throw IllegalStateException("当前槽位多源不一致（$detail），已禁止自动读写分区")
+        }
+        val agreed = distinct.single()
+        val base = agreed.removePrefix("_")
+        val candidates = listOf("/dev/block/by-name/dtbo$agreed", "/dev/block/by-name/dtbo_$base")
+        return candidates.firstOrNull { suExit("test", "-e", it) == 0 }
+            ?: throw IllegalStateException("当前槽位 $agreed 对应的 dtbo 节点不存在，已禁止自动读写分区")
+    }
+
     /** 一次 dtbo 分区读取：来源节点与原始字节（常驻运行内存）。 */
     data class DtboSnapshot(val node: String, val bytes: ByteArray)
 
@@ -223,8 +271,7 @@ object DeviceInfoCollector {
      * 以 root 读取当前槽位的 dtbo 分区，原始字节直接返回到运行内存，不落盘。
      * 供启动时静默读取使用；throws on any failure。
      */
-    fun readDtboBytes(): DtboSnapshot {
-        val node = dtboNode()
+    fun readDtboBytes(node: String = requireDtboNode()): DtboSnapshot {
         // 应用自身无权读块设备；先由 root dd 到中转路径，再流式读回内存。
         val tmp = "/data/local/tmp/dtbo_dump.img"
         val code = suExit("dd", "if=$node", "of=$tmp")
@@ -269,8 +316,9 @@ object DeviceInfoCollector {
      * Returns the node the dump came from; throws on any failure.
      * 保留给需要落盘镜像的场景（备份、刷入前备份）。
      */
-    fun dumpDtbo(targetFile: File): String {
-        val snapshot = readDtboBytes()
+    /** 从指定节点读取 dtbo；节点必须由调用方确认（如刷入目标槽）。 */
+    fun dumpDtbo(targetFile: File, node: String = requireDtboNode()): String {
+        val snapshot = readDtboBytes(node)
         targetFile.parentFile?.mkdirs()
         targetFile.writeBytes(snapshot.bytes)
         return snapshot.node
@@ -339,12 +387,20 @@ object DeviceInfoCollector {
         val dtboWritable: String = if (!rootGranted) {
             "需要 Root 权限"
         } else {
-            val node = dtboNode()
-            val roOut = su("blockdev", "--getro", node)
-            when {
-                roOut == "0" -> "可读写（$node）"
-                roOut == "1" -> "只读（$node）"
-                else -> "未知（$node）"
+            val node = try {
+                requireDtboNode()
+            } catch (_: IllegalStateException) {
+                "槽位无法确定"
+            }
+            if (node == "槽位无法确定") {
+                node
+            } else {
+                val roOut = su("blockdev", "--getro", node)
+                when {
+                    roOut == "0" -> "可读写（$node）"
+                    roOut == "1" -> "只读（$node）"
+                    else -> "未知（$node）"
+                }
             }
         }
 

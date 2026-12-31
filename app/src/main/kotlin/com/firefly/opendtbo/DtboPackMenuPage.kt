@@ -23,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
@@ -124,7 +125,7 @@ fun DtboPackMenuPage(
             null -> {
                 item(key = "menu_title") { SmallTitle(text = "打包 dtbo 镜像") }
                 item(key = "menu_info") {
-                    Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                         BasicComponent(title = "待写入的改动", summary = patch.describe())
                         BasicComponent(
                             title = "目标面板",
@@ -133,7 +134,7 @@ fun DtboPackMenuPage(
                     }
                 }
                 item(key = "menu_options") {
-                    Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                         ArrowPreference(
                             title = "仅打包 dtbo",
                             summary = "把当前镜像与改动合并，输出到应用缓存",
@@ -175,7 +176,7 @@ fun DtboPackMenuPage(
             "flash" -> {
                 item(key = "flash_title") { SmallTitle(text = "选择目标槽位") }
                 item(key = "flash_slots") {
-                    Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                         ArrowPreference(
                             title = "槽位 _a",
                             summary = "写入 /dev/block/by-name/dtbo_a",
@@ -201,7 +202,7 @@ fun DtboPackMenuPage(
                     SmallTitle(text = if (mode == "export") "导出结果" else "打包结果")
                 }
                 item(key = "result_card") {
-                    Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                         BasicComponent(
                             title = if (packing) "处理中…" else "状态",
                             summary = errorText ?: resultText ?: "—",
@@ -248,9 +249,15 @@ fun DtboPackMenuPage(
         AdaptiveDialog(
             show = showFlash,
             title = "刷入 dtbo 分区",
-            summary = "将写入${selectedSlot?.let { "槽位 _$it" } ?: "当前槽"}，写错可能导致无法开机，请确认已备份。",
+            summary = "目标节点：${selectedSlot?.let { "/dev/block/by-name/dtbo_$it" } ?: "当前槽（需交叉确认）"}；" +
+                "刷入前会自动备份该节点，刷后回读校验 SHA-256。写错可能导致无法开机，请确认已备好恢复手段。",
             onDismissRequest = { if (!flashing) showFlash = false },
         ) {
+            Text(
+                text = "待写入改动：" + patch.describe(),
+                style = MiuixTheme.textStyles.body2,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            )
             errorText?.let {
                 Text(text = it, style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.error,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp))

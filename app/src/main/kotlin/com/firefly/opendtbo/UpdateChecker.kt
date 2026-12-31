@@ -182,7 +182,10 @@ object UpdateChecker {
             ?.replace("\\n", "\n")
             ?.replace("\\\"", "\"")
         val htmlUrl = regex(raw, "\"html_url\"\\s*:\\s*\"([^\"]+)\"")
-        val apkUrl = regex(raw, "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.apk)\"")
+        // 只认固定资产名（app-debug.apk）；Release 日后若新增其它 APK 资产，
+        // 也不会被误收入下载链路。
+        val apkUrl = Regex("\"browser_download_url\"\\s*:\\s*\"([^\"]+/$APK_ASSET_NAME)\"")
+            .find(raw)?.groupValues?.getOrNull(1)
         return UpdateInfo(
             version = displayVersion(tag),
             notes = body?.takeIf { it.isNotBlank() } ?: "暂无更新说明",

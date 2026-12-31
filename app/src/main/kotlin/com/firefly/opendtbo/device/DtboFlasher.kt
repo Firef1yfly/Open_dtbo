@@ -1,6 +1,7 @@
 package com.firefly.opendtbo.device
 
 import java.io.File
+import java.security.MessageDigest
 
 /** 刷入结果。 */
 data class FlashResult(
@@ -32,20 +33,24 @@ object DtboFlasher {
             if (slot == "a" || slot == "b") {
                 "/dev/block/by-name/dtbo_$slot"
             } else {
-                DeviceInfoCollector.dtboNode()
+                DeviceInfoCollector.requireDtboNode()
             }
         } catch (e: Exception) {
             return Result.failure(e)
         }
+        if (DeviceInfoCollector.suExit("test", "-b", node) != 0) {
+            return Result.failure(IllegalStateException("目标分区 $node 不存在"))
+        }
 
-        // 1. 备份当前分区，出问题还能刷回去。
-        val backup = try {
-            val file = File(backupDir, "dtbo_backup_${System.currentTimeMillis()}.img")
+        // 1. 备份本次实际目标分区（不能备份“当前探测槽”否则刷 B 槽时回滚拿错镜像）。
+        val backupFile = File(backupDir, "dtbo_backup_${System.currentTimeMillis()}.img")
+        val backupPath = try {
             backupDir.mkdirs()
-            DeviceInfoCollector.dumpDtbo(file)
-            file.absolutePath
-        } catch (_: Exception) {
-            null
+            DeviceInfoCollector.dumpDtbo(backupFile, node)
+            backupFile.absolutePath
+        } catch (e: Exception) {
+            backupFile.delete()
+            return Result.failure(IllegalStateException("刷入前备份失败，已中止：${e.message}", e))
         }
 
         // 2. 把镜像放到 root 可读的位置。
@@ -63,7 +68,8 @@ object DtboFlasher {
 
         if (!staged) return Result.failure(IllegalStateException("暂存失败"))
 
-        // 3. 刷入。
+        // 3. 刷入并回读核对 SHA-256，确认目标分区内容与镜像完全一致。
+        val expectedHash = sha256(image)
         return try {
             val code = DeviceInfoCollector.suExitCode(
                 "dd",
@@ -75,7 +81,17 @@ object DtboFlasher {
             if (code != 0) {
                 Result.failure(IllegalStateException("dd 写入失败（exit $code）"))
             } else {
-                Result.success(FlashResult(node, backup, image.length()))
+                // 用 root 直接对目标分区计算 SHA-256；单项读+哈希带超时保护。
+                val actualHash = DeviceInfoCollector.suDetailed(
+                    "dd", "if=$node", "bs=4096", "count=${(image.length() + 4095) / 4096}",
+                    "|", "sha256sum",
+                    timeoutMs = 120_000L,
+                ).output.substringBeforeWhitespace()
+                if (actualHash.equals(expectedHash, ignoreCase = true)) {
+                    Result.success(FlashResult(node, backupPath, image.length()))
+                } else {
+                    Result.failure(IllegalStateException("刷入后回读校验不一致：期望 $expectedHash，实际 ${actualHash.ifEmpty { "未知"} }；请立即使用备份恢复"))
+                }
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -83,4 +99,20 @@ object DtboFlasher {
             DeviceInfoCollector.suExitCode("rm", "-f", STAGING)
         }
     }
+
+    private fun String.substringBeforeWhitespace(): String =
+        trim().takeWhile { !it.isWhitespace() }
+
+    private fun sha256(file: File): String =
+        MessageDigest.getInstance("SHA-256").let { md ->
+            file.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        }
 }

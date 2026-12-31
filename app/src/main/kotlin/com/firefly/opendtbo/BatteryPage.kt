@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -95,7 +96,7 @@ fun BatteryPage(innerPadding: PaddingValues) {
         // ---- 活跃充电协议（实时状态） ----
         item(key = "protocol_title") { SmallTitle(text = "活跃充电协议") }
         item(key = "protocol_card") {
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 val p = protocol
                 if (p != null && p.found) {
                     BasicComponent(
@@ -133,7 +134,7 @@ fun BatteryPage(innerPadding: PaddingValues) {
         // ---- 关机电压（dtbo） ----
         item(key = "shutdown_voltage_title") { SmallTitle(text = "关机电压（dtbo）") }
         item(key = "shutdown_voltage_card") {
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 if (shutdown != null && shutdown.found) {
                     val primary = shutdown.primary
                     ArrowPreference(
@@ -309,7 +310,7 @@ private fun RealtimeStatusCard() {
     val realtimeNodes = groups?.flatMap { it.nodes }
         ?.filter { it.readOnlyValue() && it.path != null && it.value != "未找到" }
         .orEmpty()
-    Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+    GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
         if (realtimeNodes.isEmpty()) {
             Text(
                 text = "正在读取实时状态…",
@@ -369,7 +370,7 @@ private fun ChargePropCard(
     onEdit: (ChargeProp) -> Unit,
     onEditTable: (ChargeProp) -> Unit,
 ) {
-    Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+    GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
         props.forEach { prop ->
             val pending = tablePatch[prop.key]?.let { "已改动 ${it.size} 项 → 待打包刷入" }
                 ?: patch[prop.key]?.let { "${formatChargeValue(prop, it)} → 待打包刷入" }

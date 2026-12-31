@@ -24,3 +24,10 @@ val LocalDialogBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
  * 通过它决定走玻璃弹窗还是原版弹窗，无需逐层传参。
  */
 val LocalBlurEnabled = staticCompositionLocalOf { false }
+
+/**
+ * 液态玻璃总开关：由 MiuixDemoApp 提供，值为
+ * `glassEffect && blurBars && isRuntimeShaderSupported()`。
+ * 与 [LocalBlurEnabled] 分离，避免关闭「液态玻璃」后文字卡片仍呈玻璃态。
+ */
+val LocalGlassEffectEnabled = staticCompositionLocalOf { false }

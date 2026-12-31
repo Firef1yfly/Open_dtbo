@@ -24,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
@@ -73,7 +74,7 @@ fun DtboPackPage(
     ) {
         item(key = "backup_title") { SmallTitle(text = "DTBO备份") }
         item(key = "backup_action") {
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 TextButton(
                     text = "主动备份当前分区",
                     onClick = { showNameDialog = true },
@@ -83,7 +84,7 @@ fun DtboPackPage(
             }
         }
         item(key = "rollback_action") {
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 TextButton(
                     text = "回滚DTBO历史版本",
                     onClick = {
@@ -109,7 +110,7 @@ fun DtboPackPage(
         }
         backups.forEach { record ->
             item(key = "backup_${record.id}") {
-                Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     ArrowPreference(
                         title = record.name,
                         summary = record.timeText,
@@ -121,7 +122,7 @@ fun DtboPackPage(
 
         item(key = "pack_title") { SmallTitle(text = "打包与刷入") }
         item(key = "pack_card") {
-            Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 ArrowPreference(
                     title = "打包与刷入",
                     summary = "仅打包 / 打包并刷入 / 导出镜像",

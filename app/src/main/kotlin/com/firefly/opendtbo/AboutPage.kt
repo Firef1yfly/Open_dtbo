@@ -39,8 +39,8 @@ import top.yukonga.miuix.kmp.blur.drawBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -123,6 +123,7 @@ fun AboutPage(
     val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
 
     Scaffold(
+        popupHost = {},
         topBar = {
             if (glass && top.yukonga.miuix.kmp.material.isRuntimeShaderSupported()) {
                 // 玻璃顶栏 + 玻璃返回按钮（KSU 同款）：
@@ -199,9 +200,8 @@ fun AboutPage(
 
             item(key = "about_app") {
                 SmallTitle(text = "应用")
-                Card(
+                GlassTextCard(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    colors = CardDefaults.defaultColors(),
                 ) {
                     BasicComponent(
                         title = "名称",
@@ -216,9 +216,8 @@ fun AboutPage(
 
             item(key = "about_author") {
                 SmallTitle(text = "作者")
-                Card(
+                GlassTextCard(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    colors = CardDefaults.defaultColors(),
                 ) {
                     ArrowPreference(
                         title = "GitHub",
@@ -247,9 +246,8 @@ fun AboutPage(
 
             item(key = "about_libraries") {
                 SmallTitle(text = "开源库")
-                Card(
+                GlassTextCard(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    colors = CardDefaults.defaultColors(),
                 ) {
                     AboutInfo.libraries.forEach { (name, license, desc) ->
                         BasicComponent(title = name, summary = "$license · $desc")
@@ -259,9 +257,8 @@ fun AboutPage(
 
             item(key = "about_license") {
                 SmallTitle(text = "许可")
-                Card(
+                GlassTextCard(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    colors = CardDefaults.defaultColors(),
                 ) {
                     ArrowPreference(
                         title = "开源许可",

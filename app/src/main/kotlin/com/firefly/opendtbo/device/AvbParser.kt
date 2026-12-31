@@ -38,7 +38,11 @@ data class AvbInfo(
     val statusText: String
         get() = when {
             !present -> "未找到 AVB 元数据"
-            verified == true -> "校验通过"
+            verified == true -> if (algorithm == "NONE" || algorithm.isEmpty()) {
+                "摘要校验通过（仅摘要校验，vbmeta 未签名）"
+            } else {
+                "摘要校验通过（仅摘要校验，未验证公钥签名）"
+            }
             verified == false -> "校验不匹配"
             else -> "存在元数据，但无法本地校验"
         }
@@ -162,7 +166,7 @@ object AvbParser {
                             partitionName = parsed.partitionName
                             storedDigest = parsed.digest
                             val salt = hexToBytes(parsed.salt)
-                            computedDigest = sha256(salt, bytes, parsed.imageSize)
+                            computedDigest = computeDigest(parsed.hashAlgorithm, salt, bytes, parsed.imageSize)
                         }
                     }
                     TAG_CHAIN_PARTITION -> {
@@ -298,8 +302,19 @@ object AvbParser {
         return null
     }
 
-    private fun sha256(salt: ByteArray, bytes: ByteArray, imageSize: Long): String {
-        val digest = MessageDigest.getInstance("SHA-256")
+    /** 按 hash descriptor 声明的算法计算 salt + 镜像摘要；仅支持 SHA-256/SHA-512。 */
+    private fun computeDigest(
+        algorithm: String,
+        salt: ByteArray,
+        bytes: ByteArray,
+        imageSize: Long,
+    ): String {
+        val alg = when (algorithm.uppercase()) {
+            "SHA256", "SHA-256", "" -> "SHA-256"
+            "SHA512", "SHA-512" -> "SHA-512"
+            else -> throw IllegalArgumentException("不支持的 AVB 摘要算法：$algorithm")
+        }
+        val digest = MessageDigest.getInstance(alg)
         if (salt.isNotEmpty()) digest.update(salt)
         val limit = if (imageSize in 1..bytes.size) imageSize.toInt() else bytes.size
         digest.update(bytes, 0, limit)

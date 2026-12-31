@@ -91,7 +91,7 @@ class DtboEditorTest {
         assertEquals(listOf(120, 90, 60, 30, 60, 90), after.dfps)
         // 位移用表与 vbmeta 之间的空隙吸收，镜像总长不变。
         assertEquals(source.length(), out.length())
-        assertEquals("校验通过", AvbParser.parse(out).statusText)
+        assertEquals("摘要校验通过（仅摘要校验，vbmeta 未签名）", AvbParser.parse(out).statusText)
         // 设备树仍可整体解析，节点没被破坏。
         assertEquals(1, DtboParser.parse(out).entryCount)
         out.delete()
@@ -112,7 +112,7 @@ class DtboEditorTest {
         assertNotNull(after)
         assertEquals(listOf(120, 90), after.dfps)
         assertEquals(source.length(), out.length())
-        assertEquals("校验通过", AvbParser.parse(out).statusText)
+        assertEquals("摘要校验通过（仅摘要校验，vbmeta 未签名）", AvbParser.parse(out).statusText)
         out.delete()
     }
 
@@ -286,5 +286,22 @@ class DtboEditorTest {
         )
         assertTrue(bad.isFailure, "长度不匹配的电流数组应被拒绝")
         out.delete()
+    }
+
+    @Test
+    fun rejectsOutOfBoundsOverlayInHeaderAndParse() {
+        val bytes = resource("test.dtbo").readBytes()
+        val buf = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.BIG_ENDIAN)
+        val entriesOffset = buf.getInt(20)
+        // 第一条 overlay 的 dt_offset 改成超出 total_size 的值。
+        val bad = bytes.copyOf()
+        java.nio.ByteBuffer.wrap(bad).order(java.nio.ByteOrder.BIG_ENDIAN)
+            .putInt(entriesOffset + 4, Int.MAX_VALUE)
+        var headerThrew = false
+        var parseThrew = false
+        try { DtboParser.parseHeader(bad) } catch (_: IllegalArgumentException) { headerThrew = true }
+        try { DtboParser.parseBytes(bad) } catch (_: IllegalArgumentException) { parseThrew = true }
+        assertTrue(headerThrew, "parseHeader 必须拒绝越界 overlay")
+        assertTrue(parseThrew, "parseBytes 必须拒绝越界 overlay")
     }
 }

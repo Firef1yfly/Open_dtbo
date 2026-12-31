@@ -41,6 +41,8 @@ object DtboBackupManager {
     private const val INDEX_FILE = "index.json"
     private const val OFFICIAL_NAME = "官方原版"
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
+    /** 进程内互斥：保护 list+save 读-改-写序列与索引原子替换。 */
+    private val indexLock = Any()
 
     private fun dir(context: Context): File =
         File(context.applicationContext.filesDir, "dtbo_backups").apply { mkdirs() }
@@ -59,10 +61,14 @@ object DtboBackupManager {
         }
     }
 
+    /** 原子写索引：先写同目录临时文件再 rename，写失败向上抛不让 backup 误报成功。 */
     private fun save(context: Context, records: List<BackupRecord>) {
-        try {
-            indexFile(context).writeText(json.encodeToString(BackupIndex(records)))
-        } catch (_: Exception) {
+        val target = indexFile(context)
+        val tmp = File(target.parentFile, "$INDEX_FILE.tmp")
+        tmp.writeText(json.encodeToString(BackupIndex(records)))
+        if (!tmp.renameTo(target)) {
+            tmp.delete()
+            throw IllegalStateException("备份索引保存失败")
         }
     }
 
@@ -80,14 +86,16 @@ object DtboBackupManager {
         changes: String,
         official: Boolean = false,
     ): Result<BackupRecord> {
+        var target: File? = null
         return try {
             val d = dir(context)
             val id = "bk_${System.currentTimeMillis()}_${(0..999).random()}"
             val fileName = "$id.img"
-            val target = File(d, fileName)
+            val backupFile = File(d, fileName)
+            target = backupFile
             // 复用 dumpDtbo：root dd 到中转再流式拷到应用私有目录。
-            DeviceInfoCollector.dumpDtbo(target)
-            if (!target.exists() || target.length() == 0L) {
+            DeviceInfoCollector.dumpDtbo(backupFile)
+            if (!backupFile.exists() || backupFile.length() == 0L) {
                 throw IllegalStateException("备份镜像为空")
             }
             val record = BackupRecord(
@@ -97,11 +105,14 @@ object DtboBackupManager {
                 changes = changes.ifBlank { "无" },
                 official = official,
                 fileName = fileName,
-                sizeBytes = target.length(),
+                sizeBytes = backupFile.length(),
             )
-            save(context, list(context) + record)
+            synchronized(indexLock) {
+                save(context, list(context) + record)
+            }
             Result.success(record)
         } catch (e: Exception) {
+            runCatching { target?.delete() }
             Result.failure(e)
         }
     }

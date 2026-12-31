@@ -31,6 +31,7 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -442,10 +443,9 @@ fun LiveOcPage(
         }
         if (state == OcState.Loading) {
             item(key = "oc_wait_hint") {
-                Card(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    colors = CardDefaults.defaultColors(),
-                ) {
+                GlassTextCard(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
                     BasicComponent(
                         title = "正在检查适配",
                         summary = "正在读取设备与内核信息并比对适配清单。",
@@ -454,10 +454,9 @@ fun LiveOcPage(
             }
         } else {
             item(key = "oc_state") {
-                Card(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    colors = CardDefaults.defaultColors(),
-                ) {
+                GlassTextCard(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
                     BasicComponent(
                         title = "当前刷新率",
                         summary = currentHz?.let { LiveOcController.formatHz(it) } ?: "读取中…",
@@ -505,7 +504,7 @@ fun LiveOcPage(
                         ) {
                             BasicComponent(
                                 title = "启用提示",
-                                summary = "启用会重启显示服务，系统界面将短暂重启；重启完成后请解锁并重新打开本应用、回到本页，以完成刷新率设置。",
+                                summary = "启用会加载内核模块并重启显示服务，系统界面将短暂重启且需重启才完全生效；模块常驻直到卸载，恢复原厂需点「恢复原厂」卸载模块并重启。重启完成后请解锁并重新打开本应用、回到本页，以完成刷新率设置。",
                             )
                         }
                     }
@@ -542,10 +541,9 @@ fun LiveOcPage(
             }
         } else {
             item(key = "oc_unsupported") {
-                Card(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    colors = CardDefaults.defaultColors(),
-                ) {
+                GlassTextCard(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
                     BasicComponent(title = "当前设备不支持临时屏幕超频")
                     if (!kernelRelease.isNullOrBlank()) {
                         BasicComponent(title = "当前内核", summary = kernelRelease)

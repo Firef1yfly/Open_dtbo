@@ -93,6 +93,7 @@ object DtboParser {
                 "dtbo 镜像不完整：表头声明 %d 字节，实际只有 %d 字节".format(totalSize, bytes.size),
             )
         }
+        val declaredTotal = totalSize.coerceAtMost(bytes.size.toLong())
         val stride = if (entrySize >= 32) entrySize.coerceAtMost(256) else 32
         val overlays = (0 until entryCount).map { index ->
             val base = entriesOffset.toLong() + index.toLong() * stride
@@ -104,6 +105,12 @@ object DtboParser {
             val dtOffset = buf.int.toUInt().toLong()
             val id = buf.int
             val rev = buf.int
+            val dtLength = dtSize.toUInt().toLong()
+            if (dtOffset < 0 || dtLength <= 0 || dtOffset + dtLength > declaredTotal) {
+                throw IllegalArgumentException(
+                    "dtbo overlay $index 越界（offset=$dtOffset, size=$dtLength, total=$declaredTotal）",
+                )
+            }
             DtboOverlay(
                 index = index,
                 id = id,
@@ -166,6 +173,7 @@ object DtboParser {
             )
         }
 
+        val declaredTotal = totalSize.coerceAtMost(bytes.size.toLong())
         extractDir?.mkdirs()
         // dt_entry_size may be 32 or 48; never step below the 16 known bytes.
         val stride = if (entrySize >= 32) entrySize else 32
@@ -178,12 +186,16 @@ object DtboParser {
             val id = buf.int
             val rev = buf.int
 
-            val start = dtOffset.coerceIn(0L, bytes.size.toLong()).toInt()
-            val length = (bytes.size.toLong() - start)
-                .coerceAtMost(dtSize.toUInt().toLong())
-                .coerceAtLeast(0L)
-                .toInt()
-            val nodes = if (length > 0) parseFdt(bytes, start, length) else emptyList()
+            // 严格校验 overlay 区间：越界/负长/零长均视为损坏镜像，不静默截断继续解析。
+            val dtLength = dtSize.toUInt().toLong()
+            if (dtOffset < 0 || dtLength <= 0 || dtOffset + dtLength > declaredTotal) {
+                throw IllegalArgumentException(
+                    "dtbo overlay $index 越界（offset=$dtOffset, size=$dtLength, total=$declaredTotal）",
+                )
+            }
+            val start = dtOffset.toInt()
+            val length = dtLength.toInt()
+            val nodes = parseFdt(bytes, start, length)
 
             val extracted = if (extractDir != null && length > 0) {
                 val out = File(extractDir, "overlay_$index.dtb")

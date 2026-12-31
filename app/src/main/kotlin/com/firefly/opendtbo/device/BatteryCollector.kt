@@ -338,22 +338,10 @@ object BatteryCollector {
 
     private fun isRootAvailable(): Boolean = su("id").contains("uid=0")
 
-    private fun su(vararg args: String): String = try {
-        val proc = ProcessBuilder("su", "-c", args.joinToString(" "))
-            .redirectErrorStream(true).start()
-        val out = proc.inputStream.bufferedReader().use { it.readText().trim() }
-        proc.waitFor()
-        out
-    } catch (_: Exception) {
-        ""
-    }
+    /** 统一复用 DeviceInfoCollector 的超时、管道排空与进程树强杀，避免 su 卡住导致页面 IO 协程挂死。 */
+    private fun su(vararg args: String): String =
+        DeviceInfoCollector.suDetailed(*args).textOrEmpty
 
-    private fun suExit(vararg args: String): Int = try {
-        val proc = ProcessBuilder("su", "-c", args.joinToString(" "))
-            .redirectErrorStream(true).start()
-        proc.inputStream.bufferedReader().use { it.readText() }
-        proc.waitFor()
-    } catch (_: Exception) {
-        -1
-    }
+    private fun suExit(vararg args: String): Int =
+        DeviceInfoCollector.suExit(*args)
 }
