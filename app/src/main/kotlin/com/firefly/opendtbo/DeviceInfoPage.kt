@@ -25,6 +25,10 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import com.firefly.opendtbo.ui.theme.LocalBlurEnabled
+import com.firefly.opendtbo.ui.theme.LocalDialogBackdrop
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.firefly.opendtbo.device.DeviceInfo
@@ -143,6 +147,9 @@ fun SettingsPage(
     onUpdateChannelChange: (AppSettings.UpdateChannel) -> Unit,
     onShowAbout: () -> Unit,
 ) {
+    // 玻璃下拉的采样源：模糊关闭时为 null，回退 Overlay 版。
+    val dropdownBackdrop = LocalDialogBackdrop.current
+    val useGlassDropdown = LocalBlurEnabled.current && isRuntimeShaderSupported() && dropdownBackdrop != null
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = innerPadding,
@@ -150,15 +157,27 @@ fun SettingsPage(
         item {
             SmallTitle(text = "外观")
             Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                OverlayDropdownPreference(
-                    renderInRootScaffold = false,
-                    title = "主题",
-                    items = AppThemeMode.labels,
-                    selectedIndex = themeMode.ordinal,
-                    onSelectedIndexChange = { index ->
-                        AppThemeMode.entries.getOrNull(index)?.let(onThemeModeChange)
-                    },
-                )
+                if (useGlassDropdown) {
+                    GlassDropdownPreference(
+                        backdrop = dropdownBackdrop,
+                        title = "主题",
+                        items = AppThemeMode.labels,
+                        selectedIndex = themeMode.ordinal,
+                        onSelectedIndexChange = { index ->
+                            AppThemeMode.entries.getOrNull(index)?.let(onThemeModeChange)
+                        },
+                    )
+                } else {
+                    OverlayDropdownPreference(
+                        renderInRootScaffold = false,
+                        title = "主题",
+                        items = AppThemeMode.labels,
+                        selectedIndex = themeMode.ordinal,
+                        onSelectedIndexChange = { index ->
+                            AppThemeMode.entries.getOrNull(index)?.let(onThemeModeChange)
+                        },
+                    )
+                }
                 SwitchPreference(
                     title = "模糊",
                     checked = blurBars,
@@ -186,17 +205,31 @@ fun SettingsPage(
         item {
             SmallTitle(text = "更新")
             Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                OverlayDropdownPreference(
-                    renderInRootScaffold = false,
-                    title = "版本更新渠道",
-                    summary = "开发版接收开发版更新",
-                    items = AppSettings.UpdateChannel.entries.map { it.label },
-                    selectedIndex = updateChannel.ordinal,
-                    onSelectedIndexChange = { index ->
-                        AppSettings.UpdateChannel.entries.getOrNull(index)
-                            ?.let(onUpdateChannelChange)
-                    },
-                )
+                if (useGlassDropdown) {
+                    GlassDropdownPreference(
+                        backdrop = dropdownBackdrop,
+                        title = "版本更新渠道",
+                        summary = "开发版接收开发版更新",
+                        items = AppSettings.UpdateChannel.entries.map { it.label },
+                        selectedIndex = updateChannel.ordinal,
+                        onSelectedIndexChange = { index ->
+                            AppSettings.UpdateChannel.entries.getOrNull(index)
+                                ?.let(onUpdateChannelChange)
+                        },
+                    )
+                } else {
+                    OverlayDropdownPreference(
+                        renderInRootScaffold = false,
+                        title = "版本更新渠道",
+                        summary = "开发版接收开发版更新",
+                        items = AppSettings.UpdateChannel.entries.map { it.label },
+                        selectedIndex = updateChannel.ordinal,
+                        onSelectedIndexChange = { index ->
+                            AppSettings.UpdateChannel.entries.getOrNull(index)
+                                ?.let(onUpdateChannelChange)
+                        },
+                    )
+                }
             }
         }
         item {
