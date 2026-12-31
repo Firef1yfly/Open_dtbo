@@ -31,7 +31,7 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
+import com.firefly.opendtbo.ui.component.AdaptiveDialog
 import com.firefly.opendtbo.device.BackupRecord
 
 private const val ROLLBACK_COUNTDOWN_SECONDS = 3
@@ -134,7 +134,7 @@ fun DtboPackPage(
     // 主动备份命名弹窗。
     if (showNameDialog) {
         var name by remember { mutableStateOf("") }
-        WindowDialog(
+        AdaptiveDialog(
             show = true,
             title = "备份当前分区",
             summary = "为本次备份命名，便于日后识别。",
@@ -187,7 +187,7 @@ fun DtboPackPage(
 
     // 回滚①：选历史备份（只显示名字+时间）。
     if (showBackupPicker) {
-        WindowDialog(
+        AdaptiveDialog(
             show = true,
             title = "选择回滚版本",
             summary = "选择一个历史备份，将把该备份镜像写入分区。",
@@ -218,7 +218,7 @@ fun DtboPackPage(
 
     // 回滚②：选槽位。
     if (showSlotPicker) {
-        WindowDialog(
+        AdaptiveDialog(
             show = true,
             title = "选择目标槽位",
             summary = "回滚镜像将写入所选槽位的 dtbo 分区。",
@@ -240,7 +240,7 @@ fun DtboPackPage(
 
     // 回滚③：风险警告。
     if (showWarn) {
-        WindowDialog(
+        AdaptiveDialog(
             show = true,
             title = "回滚风险警告",
             summary = "临时 Root / 一次性 Root 禁止用于刷入：进程退出后权限失效，dd 写到一半会导致分区损坏、设备无法开机。" +
@@ -271,7 +271,7 @@ fun DtboPackPage(
             countdown = ROLLBACK_COUNTDOWN_SECONDS
             while (countdown > 0) { delay(1000); countdown -= 1 }
         }
-        WindowDialog(
+        AdaptiveDialog(
             show = showRollbackConfirm,
             title = "确认回滚",
             summary = "将把「${targetBackup?.name ?: "备份"}」写入${targetSlot?.let { "槽位 _$it" } ?: "当前槽"}。写错可能导致无法开机，请确认已备份。",

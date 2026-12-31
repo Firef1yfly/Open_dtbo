@@ -120,7 +120,9 @@ fun RootStatusCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (onManageDtbo != null) 116.dp else 96.dp)
+                // 4 行内容（title3+body2+footnote1+footnote1+间距）实需 ~125dp，
+                // 116dp 会裁掉最后一行「点击管理 DTBO 分区」→ 132dp。
+                .height(if (onManageDtbo != null) 132.dp else 96.dp)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
             // 水印是「圆环 + 图标」，贴右下整体外移，被卡片圆角裁掉一部分——KSU 同款。

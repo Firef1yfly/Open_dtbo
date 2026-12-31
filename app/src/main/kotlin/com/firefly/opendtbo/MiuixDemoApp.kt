@@ -72,9 +72,13 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import com.firefly.opendtbo.ui.bottombar.FloatingBottomBar
 import com.firefly.opendtbo.ui.bottombar.FloatingBottomBarItem
+import com.firefly.opendtbo.ui.component.AdaptiveDialog
+import com.firefly.opendtbo.ui.theme.LocalBlurEnabled
+import com.firefly.opendtbo.ui.theme.LocalDialogBackdrop
 import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.blur.drawBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -293,6 +297,11 @@ fun MiuixDemoApp() {
         val backStack = rememberNavBackStack<Route>(Route.Main)
         val navController = remember(backStack) { NavController(backStack) }
 
+        // 全局弹窗 backdrop：与顶/底栏同一个 LayerBackdrop（各页面内容已挂
+        // layerBackdrop），弹窗玻璃采样同一内容源；模糊关闭时 GlassDialog
+        // 回退为不透明弹窗。
+        val dialogBackdrop = rememberLayerBackdrop()
+
         // Predictive-back toggle: NavDisplay drives the preview through the dispatcher in
         // LocalNavigationEventDispatcherOwner. When the toggle is off we give it a disabled
         // child dispatcher (back falls through to the plain BackHandler below).
@@ -362,6 +371,7 @@ fun MiuixDemoApp() {
                             glassEffect = enabled
                             AppSettings.saveGlassEffect(context, enabled)
                         },
+                        dialogBackdrop = dialogBackdrop,
                         predictiveBackEnabled = predictiveBackEnabled,
                         onPredictiveBackChange = { enabled ->
                             predictiveBackEnabled = enabled
@@ -393,6 +403,7 @@ fun MiuixDemoApp() {
                 entry<Route.RefreshRate> {
                     SubScreen(
                         glass = glassEffect && blurBars && isRuntimeShaderSupported(),
+                        dialogBackdrop = dialogBackdrop,
                         title = "刷新率管理",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -401,6 +412,7 @@ fun MiuixDemoApp() {
                 entry<Route.Dtbo> {
                     SubScreen(
                         glass = glassEffect && blurBars && isRuntimeShaderSupported(),
+                        dialogBackdrop = dialogBackdrop,
                         title = "DTBO 分区",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -415,6 +427,7 @@ fun MiuixDemoApp() {
                 entry<Route.LiveOcKoSelector> {
                     SubScreen(
                         glass = glassEffect && blurBars && isRuntimeShaderSupported(),
+                        dialogBackdrop = dialogBackdrop,
                         title = "选择 KO 版本",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -434,11 +447,13 @@ fun MiuixDemoApp() {
                     AboutPage(
                         onBack = { navController.pop() },
                         glass = glassEffect && blurBars && isRuntimeShaderSupported(),
+                        dialogBackdrop = dialogBackdrop,
                     )
                 }
                 entry<Route.DtboUnpack> {
                     SubScreen(
                         glass = glassEffect && blurBars && isRuntimeShaderSupported(),
+                        dialogBackdrop = dialogBackdrop,
                         title = "dtbo 解包",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -447,6 +462,7 @@ fun MiuixDemoApp() {
                 entry<Route.DtboPack> {
                     SubScreen(
                         glass = glassEffect && blurBars && isRuntimeShaderSupported(),
+                        dialogBackdrop = dialogBackdrop,
                         title = "DTBO分区管理",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -463,6 +479,7 @@ fun MiuixDemoApp() {
                 entry<Route.DtboBackupDetail> { entry ->
                     SubScreen(
                         glass = glassEffect && blurBars && isRuntimeShaderSupported(),
+                        dialogBackdrop = dialogBackdrop,
                         title = "备份详情",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -476,6 +493,7 @@ fun MiuixDemoApp() {
                 entry<Route.DtboPackMenu> {
                     SubScreen(
                         glass = glassEffect && blurBars && isRuntimeShaderSupported(),
+                        dialogBackdrop = dialogBackdrop,
                         title = "打包 dtbo 镜像",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -489,13 +507,20 @@ fun MiuixDemoApp() {
                 }
             }
         }
+        val wrappedNavContent: @Composable () -> Unit = {
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalDialogBackdrop provides dialogBackdrop,
+                LocalBlurEnabled provides blurBars,
+                content = navContent,
+            )
+        }
         if (navBackOwner != null) {
             androidx.compose.runtime.CompositionLocalProvider(
                 LocalNavigationEventDispatcherOwner provides navBackOwner,
-                content = navContent,
+                content = wrappedNavContent,
             )
         } else {
-            navContent()
+            wrappedNavContent()
         }
 
         // When predictive preview is off, NavDisplay's handler is disabled; a plain
@@ -509,11 +534,14 @@ fun MiuixDemoApp() {
         }
 
         // 电池页首次进入警告：修改充电/电池节点有风险，先让用户确认。
-        WindowDialog(
+        // 模糊开启时走 KSU 式玻璃弹窗，关闭时回退原版 WindowDialog。
+        AdaptiveDialog(
             show = showBatteryWarning,
             title = "电池与充电（实验性功能）风险警告",
             summary = "这是实验性功能，尚不充分验证。本页直接修改电池与充电的底层节点（关机电压、充电电流、温控等）及 dtbo 设备树，属于系统级写操作。错误的数值可能导致续航异常、充电停止、黑屏或无法开机，且可能失去保修。请务必确认：已了解风险、已备份原厂镜像、已备好救砖手段（fastboot / 9008）。",
             onDismissRequest = { showBatteryWarning = false },
+            blur = blurBars,
+            backdrop = dialogBackdrop,
         ) {
             Row(horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(
@@ -527,12 +555,15 @@ fun MiuixDemoApp() {
 
         // Update prompt: shows the release notes with 忽略 / 更新 actions.
         // 忽略 persists the version so it won't be shown again until the next release.
+        // 模糊开启时走 KSU 式玻璃弹窗，关闭时回退原版 WindowDialog。
         updateInfo?.let { info ->
-            WindowDialog(
+            AdaptiveDialog(
                 show = showUpdateDialog,
                 title = "发现新版本 ${info.version}",
                 summary = "当前版本 ${BuildConfig.VERSION_NAME} · 是否更新到 ${info.version}？",
                 onDismissRequest = { showUpdateDialog = false },
+                blur = blurBars,
+                backdrop = dialogBackdrop,
             ) {
                 Text(
                     text = "更新内容",
@@ -661,6 +692,7 @@ private fun MainScreen(
     onFloatingBottomBarChange: (Boolean) -> Unit,
     glassEffect: Boolean,
     onGlassEffectChange: (Boolean) -> Unit,
+    dialogBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
     predictiveBackEnabled: Boolean,
     onPredictiveBackChange: (Boolean) -> Unit,
     updateChannel: AppSettings.UpdateChannel,
@@ -700,8 +732,9 @@ private fun MainScreen(
         bottomBar = {
             if (floatingBottomBar) {
                 // 液态玻璃胶囊底栏（KSU Manager 同款）：悬浮胶囊 + 折射 + 拖拽换页。
-                // 内容层在下方挂 layerBackdrop(bar.backdrop) 供底栏采样；RuntimeShader
-                // 不支持时 FloatingBottomBar 内部自动回退纯色胶囊。
+                // 玻璃效果受「液态玻璃」开关控制：关闭时 isBlurEnabled=false，
+                // FloatingBottomBar 内部回退为纯色胶囊（保留悬浮胶囊形态与拖拽）。
+                // RuntimeShader 不支持时同样自动回退纯色胶囊。
                 Box(modifier = Modifier.fillMaxWidth()) {
                     FloatingBottomBar(
                         modifier = Modifier
@@ -720,7 +753,7 @@ private fun MainScreen(
                         },
                         backdrop = bar.backdrop,
                         tabsCount = Page.entries.size,
-                        isBlurEnabled = blurBars,
+                        isBlurEnabled = blurBars && glassEffect,
                         themeMode = themeMode,
                     ) { activateTab ->
                         Page.entries.forEachIndexed { index, page ->
@@ -774,6 +807,7 @@ private fun MainScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .layerBackdrop(bar.backdrop)
+                .layerBackdrop(dialogBackdrop)
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
                 .background(MiuixTheme.colorScheme.surface),
         ) {
@@ -894,6 +928,7 @@ private fun SubScreen(
     onBack: () -> Unit,
     blurBars: Boolean,
     glass: Boolean,
+    dialogBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val bar = rememberBarStyle(blurBars)
@@ -935,6 +970,7 @@ private fun SubScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .layerBackdrop(bar.backdrop)
+                .layerBackdrop(dialogBackdrop)
                 .background(MiuixTheme.colorScheme.surface),
         ) {
             content(innerPadding)

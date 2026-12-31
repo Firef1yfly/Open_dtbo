@@ -29,7 +29,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
+import com.firefly.opendtbo.ui.component.AdaptiveDialog
 import com.firefly.opendtbo.device.DtboEditor
 import com.firefly.opendtbo.device.PanelPatch
 
@@ -219,7 +219,7 @@ fun DtboPackMenuPage(
 
     // 风险警告（保留弹窗：这是确认类警告，不是菜单）。
     if (showWarn) {
-        WindowDialog(
+        AdaptiveDialog(
             show = true,
             title = "刷入风险警告",
             summary = "临时 Root / 一次性 Root 禁止用于刷入：进程退出后权限失效，dd 写到一半会导致分区损坏、设备无法开机。" +
@@ -245,7 +245,7 @@ fun DtboPackMenuPage(
             countdown = MENU_FLASH_COUNTDOWN_SECONDS
             while (countdown > 0) { delay(1000); countdown -= 1 }
         }
-        WindowDialog(
+        AdaptiveDialog(
             show = showFlash,
             title = "刷入 dtbo 分区",
             summary = "将写入${selectedSlot?.let { "槽位 _$it" } ?: "当前槽"}，写错可能导致无法开机，请确认已备份。",

@@ -66,7 +66,11 @@ import com.firefly.opendtbo.effect.BgEffectBackground
  */
 @OptIn(ExperimentalScrollBarApi::class)
 @Composable
-fun AboutPage(onBack: () -> Unit, glass: Boolean = false) {
+fun AboutPage(
+    onBack: () -> Unit,
+    glass: Boolean = false,
+    dialogBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop? = null,
+) {
     val uriHandler = LocalUriHandler.current
     val listState = rememberLazyListState()
 
@@ -107,7 +111,7 @@ fun AboutPage(onBack: () -> Unit, glass: Boolean = false) {
                 top.yukonga.miuix.kmp.glass.GlassTopAppBar(
                     title = "关于",
                     progressiveBlur = true,
-                    backdrop = backdrop,
+                    backdrop = dialogBackdrop ?: backdrop,
                     navigationIcon = {
                         top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onBack) {
                             Icon(

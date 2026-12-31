@@ -38,7 +38,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Subtract
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
+import com.firefly.opendtbo.ui.component.AdaptiveDialog
 import com.firefly.opendtbo.device.DtboEditor
 import com.firefly.opendtbo.device.PanelPatch
 import com.firefly.opendtbo.device.PanelTiming
@@ -388,7 +388,7 @@ private fun NumberInputDialog(
         }
     }
 
-    WindowDialog(
+    AdaptiveDialog(
         show = true,
         title = title,
         summary = summary,

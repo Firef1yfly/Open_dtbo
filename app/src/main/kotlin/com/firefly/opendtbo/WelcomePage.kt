@@ -67,7 +67,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Error
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
+import com.firefly.opendtbo.ui.component.AdaptiveDialog
 
 /** 欢迎流程结束后的访问级别。 */
 enum class AccessLevel {
@@ -267,7 +267,7 @@ private fun WelcomeAgreement(
     // Document viewer: the disclaimer / agreement text is no longer shown inline;
     // it is only readable here after tapping the corresponding button.
     showDoc?.let { doc ->
-        WindowDialog(
+        AdaptiveDialog(
             show = true,
             title = if (doc == AgreementDoc.DISCLAIMER) "免责声明" else "用户协议",
             onDismissRequest = { showDoc = null },
@@ -331,7 +331,7 @@ private fun VerificationDialog(
     var input by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
-    WindowDialog(
+    AdaptiveDialog(
         show = true,
         title = "请输入验证码（${stage + 1}/2）",
         summary = "请依次输入免责声明与用户协议底部的验证码。" +

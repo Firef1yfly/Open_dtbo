@@ -36,7 +36,7 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
+import com.firefly.opendtbo.ui.component.AdaptiveDialog
 import com.firefly.opendtbo.device.BatteryNode
 import com.firefly.opendtbo.device.ChargeGroup
 import com.firefly.opendtbo.device.ChargeProp
@@ -410,7 +410,7 @@ private fun ShutdownVoltageDialog(
         try { focusRequester.requestFocus() } catch (_: Exception) {}
     }
 
-    WindowDialog(
+    AdaptiveDialog(
         show = true,
         title = "修改关机电压",
         summary = "支持十六进制 mV（0x9c4）、十进制 mV（2500），或带小数点的伏特（2.5）。三处节点（qcom,shutdown-voltage / vcutoff_sw / vcutoff_fw）会统一改写。",
@@ -480,7 +480,7 @@ private fun ChargeValueDialog(
         try { focusRequester.requestFocus() } catch (_: Exception) {}
     }
 
-    WindowDialog(
+    AdaptiveDialog(
         show = true,
         title = prop.label,
         summary = prop.hint,
@@ -556,7 +556,7 @@ private fun ChargeTableDialog(
         try { focusRequester.requestFocus() } catch (_: Exception) {}
     }
 
-    WindowDialog(
+    AdaptiveDialog(
         show = true,
         title = prop.label,
         summary = prop.hint,
