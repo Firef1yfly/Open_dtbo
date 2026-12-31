@@ -162,12 +162,13 @@ fun SettingsPage(
                     checked = blurBars,
                     onCheckedChange = onBlurBarsChange,
                 )
-                SwitchPreference(
-                    title = "悬浮底栏",
-                    summary = "液态玻璃胶囊底栏（KSU 同款）；关闭后使用原版通栏底栏",
-                    checked = floatingBottomBar,
-                    onCheckedChange = onFloatingBottomBarChange,
-                )
+                if (blurBars) {
+                    SwitchPreference(
+                        title = "液态玻璃",
+                        checked = floatingBottomBar,
+                        onCheckedChange = onFloatingBottomBarChange,
+                    )
+                }
                 SwitchPreference(
                     title = "预测性返回手势",
                     checked = predictiveBackEnabled,
