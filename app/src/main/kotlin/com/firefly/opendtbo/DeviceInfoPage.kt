@@ -161,6 +161,7 @@ fun SettingsPage(
                     GlassDropdownPreference(
                         backdrop = dropdownBackdrop,
                         title = "主题",
+                        summary = "跟随系统明暗或手动指定浅色 / 深色",
                         items = AppThemeMode.labels,
                         selectedIndex = themeMode.ordinal,
                         onSelectedIndexChange = { index ->
@@ -171,6 +172,7 @@ fun SettingsPage(
                     OverlayDropdownPreference(
                         renderInRootScaffold = false,
                         title = "主题",
+                        summary = "跟随系统明暗或手动指定浅色 / 深色",
                         items = AppThemeMode.labels,
                         selectedIndex = themeMode.ordinal,
                         onSelectedIndexChange = { index ->
@@ -180,23 +182,27 @@ fun SettingsPage(
                 }
                 SwitchPreference(
                     title = "模糊",
+                    summary = "顶栏与底栏的实时毛玻璃，是液态玻璃效果的前提",
                     checked = blurBars,
                     onCheckedChange = onBlurBarsChange,
                 )
                 if (blurBars) {
                     SwitchPreference(
                         title = "液态玻璃",
+                        summary = "在模糊之上叠加折射、边缘高光与玻璃弹窗",
                         checked = glassEffect,
                         onCheckedChange = onGlassEffectChange,
                     )
                 }
                 SwitchPreference(
                     title = "悬浮底栏",
+                    summary = "底部改为悬浮胶囊形态，支持拖拽换页",
                     checked = floatingBottomBar,
                     onCheckedChange = onFloatingBottomBarChange,
                 )
                 SwitchPreference(
                     title = "预测性返回手势",
+                    summary = "系统返回时预览上一页，跟随手指滑动",
                     checked = predictiveBackEnabled,
                     onCheckedChange = onPredictiveBackChange,
                 )
@@ -209,7 +215,7 @@ fun SettingsPage(
                     GlassDropdownPreference(
                         backdrop = dropdownBackdrop,
                         title = "版本更新渠道",
-                        summary = "开发版接收开发版更新",
+                        summary = "稳定版仅推送正式版；开发版额外接收开发版更新",
                         items = AppSettings.UpdateChannel.entries.map { it.label },
                         selectedIndex = updateChannel.ordinal,
                         onSelectedIndexChange = { index ->
@@ -221,7 +227,7 @@ fun SettingsPage(
                     OverlayDropdownPreference(
                         renderInRootScaffold = false,
                         title = "版本更新渠道",
-                        summary = "开发版接收开发版更新",
+                        summary = "稳定版仅推送正式版；开发版额外接收开发版更新",
                         items = AppSettings.UpdateChannel.entries.map { it.label },
                         selectedIndex = updateChannel.ordinal,
                         onSelectedIndexChange = { index ->
@@ -251,13 +257,18 @@ object AboutInfo {
     const val GITHUB_URL = "https://github.com/Firef1yfly"
     const val REPO_URL = "https://github.com/Firef1yfly/Open_dtbo"
 
-    /** Open-source libraries this app is built on. */
-    val libraries: List<Pair<String, String>> = listOf(
-        "Miuix" to "Apache-2.0 · HyperOS 风格 Compose UI 组件库",
-        "miuix-nav" to "Apache-2.0 · Miuix 官方导航与转场",
-        "Jetpack Compose" to "Apache-2.0 · 声明式 UI 工具包",
-        "AndroidX (Core / Activity / Lifecycle)" to "Apache-2.0 · 官方基础库",
-        "Kotlin & Kotlin Coroutines" to "Apache-2.0 · 语言与协程",
-        "kotlinx.serialization" to "Apache-2.0 · Kotlin 官方序列化",
+    /** Open-source libraries this app is built on（版本对齐 gradle/libs.versions.toml）。 */
+    val libraries: List<Triple<String, String, String>> = listOf(
+        Triple("Miuix UI", "Apache-2.0", "HyperOS 风格 Compose 组件库（0.9.5-rc08），提供主题、卡片与导航栏等界面基件"),
+        Triple("miuix-blur", "Apache-2.0", "基于 RuntimeShader 的 backdrop 模糊与折射管线，驱动顶栏/底栏/弹窗的毛玻璃"),
+        Triple("miuix-glass", "Apache-2.0", "液态玻璃组件集：玻璃顶栏、玻璃弹窗与玻璃下拉弹层"),
+        Triple("miuix-nav", "Apache-2.0", "连续栈导航与预测性返回转场"),
+        Triple("miuix-material", "Apache-2.0", "玻璃材质、边缘高光描边与 RuntimeShader 支持"),
+        Triple("miuix-icons-symbol", "Apache-2.0", "可变字重 Symbol 图标库"),
+        Triple("Jetpack Compose", "Apache-2.0", "声明式 UI 工具包（BOM 2026.12.00）"),
+        Triple("AndroidX Core / Activity / Lifecycle", "Apache-2.0", "官方基础库：窗口 Insets、预测性返回与生命周期"),
+        Triple("Kotlin", "Apache-2.0", "语言运行时（2.5.0）"),
+        Triple("kotlinx.serialization", "Apache-2.0", "Kotlin 官方序列化，支撑导航路由的进程级恢复"),
+        Triple("Android Gradle Plugin", "Apache-2.0", "应用构建工具链（9.4.1）"),
     )
 }

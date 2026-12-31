@@ -222,8 +222,8 @@ fun AboutPage(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     colors = CardDefaults.defaultColors(),
                 ) {
-                    AboutInfo.libraries.forEach { (name, license) ->
-                        BasicComponent(title = name, summary = license)
+                    AboutInfo.libraries.forEach { (name, license, desc) ->
+                        BasicComponent(title = name, summary = "$license · $desc")
                     }
                 }
             }
