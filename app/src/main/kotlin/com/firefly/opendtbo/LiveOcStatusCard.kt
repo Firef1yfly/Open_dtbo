@@ -17,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -79,18 +78,18 @@ fun LiveOcStatusCard(
 
     when (state) {
         LiveOcSupportState.Supported -> {
-            container = if (dark) Color(0xFF1B2A1E) else Color(0xFFE4F9E5)
+            container = StatusTone.Success.container(dark)
             titleColor = colors.onSurface
             subtitleColor = colors.onSurfaceVariantSummary
-            accent = if (dark) Color(0xFF57C066) else Color(0xFF6ACE73)
+            accent = StatusTone.Success.accent(dark)
             title = "受支持"
         }
 
         LiveOcSupportState.Unsupported -> {
-            container = if (dark) Color(0xFF2B1B1B) else Color(0xFFFBE8E6)
+            container = StatusTone.Warning.container(dark)
             titleColor = colors.onSurface
             subtitleColor = colors.onSurfaceVariantSummary
-            accent = if (dark) Color(0xFFE46A62) else Color(0xFFE0574C)
+            accent = StatusTone.Warning.accent(dark)
             title = "不支持"
         }
 
@@ -176,7 +175,6 @@ private fun LiveOcStatusCardContent(
                 Text(
                     text = title,
                     style = MiuixTheme.textStyles.title3,
-                    fontWeight = FontWeight.SemiBold,
                     color = titleColor,
                 )
                 Text(
