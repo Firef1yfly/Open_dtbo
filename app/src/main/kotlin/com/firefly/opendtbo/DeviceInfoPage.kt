@@ -135,6 +135,8 @@ fun SettingsPage(
     onBlurBarsChange: (Boolean) -> Unit,
     floatingBottomBar: Boolean,
     onFloatingBottomBarChange: (Boolean) -> Unit,
+    glassEffect: Boolean,
+    onGlassEffectChange: (Boolean) -> Unit,
     predictiveBackEnabled: Boolean,
     onPredictiveBackChange: (Boolean) -> Unit,
     updateChannel: AppSettings.UpdateChannel,
@@ -165,10 +167,15 @@ fun SettingsPage(
                 if (blurBars) {
                     SwitchPreference(
                         title = "液态玻璃",
-                        checked = floatingBottomBar,
-                        onCheckedChange = onFloatingBottomBarChange,
+                        checked = glassEffect,
+                        onCheckedChange = onGlassEffectChange,
                     )
                 }
+                SwitchPreference(
+                    title = "悬浮底栏",
+                    checked = floatingBottomBar,
+                    onCheckedChange = onFloatingBottomBarChange,
+                )
                 SwitchPreference(
                     title = "预测性返回手势",
                     checked = predictiveBackEnabled,

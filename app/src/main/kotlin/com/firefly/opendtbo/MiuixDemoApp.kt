@@ -150,6 +150,9 @@ fun MiuixDemoApp() {
     var floatingBottomBar by remember {
         mutableStateOf(AppSettings.loadFloatingBottomBar(context))
     }
+    var glassEffect by remember {
+        mutableStateOf(AppSettings.loadGlassEffect(context))
+    }
     var updateChannel by remember {
         mutableStateOf(AppSettings.UpdateChannel.load(context))
     }
@@ -354,6 +357,11 @@ fun MiuixDemoApp() {
                             floatingBottomBar = enabled
                             AppSettings.saveFloatingBottomBar(context, enabled)
                         },
+                        glassEffect = glassEffect,
+                        onGlassEffectChange = { enabled ->
+                            glassEffect = enabled
+                            AppSettings.saveGlassEffect(context, enabled)
+                        },
                         predictiveBackEnabled = predictiveBackEnabled,
                         onPredictiveBackChange = { enabled ->
                             predictiveBackEnabled = enabled
@@ -384,7 +392,7 @@ fun MiuixDemoApp() {
                 }
                 entry<Route.RefreshRate> {
                     SubScreen(
-                        glass = floatingBottomBar && isRuntimeShaderSupported(),
+                        glass = glassEffect && blurBars && isRuntimeShaderSupported(),
                         title = "刷新率管理",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -392,7 +400,7 @@ fun MiuixDemoApp() {
                 }
                 entry<Route.Dtbo> {
                     SubScreen(
-                        glass = floatingBottomBar && isRuntimeShaderSupported(),
+                        glass = glassEffect && blurBars && isRuntimeShaderSupported(),
                         title = "DTBO 分区",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -406,7 +414,7 @@ fun MiuixDemoApp() {
                 }
                 entry<Route.LiveOcKoSelector> {
                     SubScreen(
-                        glass = floatingBottomBar && isRuntimeShaderSupported(),
+                        glass = glassEffect && blurBars && isRuntimeShaderSupported(),
                         title = "选择 KO 版本",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -425,12 +433,12 @@ fun MiuixDemoApp() {
                 entry<Route.About> {
                     AboutPage(
                         onBack = { navController.pop() },
-                        glass = floatingBottomBar && isRuntimeShaderSupported(),
+                        glass = glassEffect && blurBars && isRuntimeShaderSupported(),
                     )
                 }
                 entry<Route.DtboUnpack> {
                     SubScreen(
-                        glass = floatingBottomBar && isRuntimeShaderSupported(),
+                        glass = glassEffect && blurBars && isRuntimeShaderSupported(),
                         title = "dtbo 解包",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -438,7 +446,7 @@ fun MiuixDemoApp() {
                 }
                 entry<Route.DtboPack> {
                     SubScreen(
-                        glass = floatingBottomBar && isRuntimeShaderSupported(),
+                        glass = glassEffect && blurBars && isRuntimeShaderSupported(),
                         title = "DTBO分区管理",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -454,7 +462,7 @@ fun MiuixDemoApp() {
                 }
                 entry<Route.DtboBackupDetail> { entry ->
                     SubScreen(
-                        glass = floatingBottomBar && isRuntimeShaderSupported(),
+                        glass = glassEffect && blurBars && isRuntimeShaderSupported(),
                         title = "备份详情",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -467,7 +475,7 @@ fun MiuixDemoApp() {
                 }
                 entry<Route.DtboPackMenu> {
                     SubScreen(
-                        glass = floatingBottomBar && isRuntimeShaderSupported(),
+                        glass = glassEffect && blurBars && isRuntimeShaderSupported(),
                         title = "打包 dtbo 镜像",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
@@ -651,6 +659,8 @@ private fun MainScreen(
     onBlurBarsChange: (Boolean) -> Unit,
     floatingBottomBar: Boolean,
     onFloatingBottomBarChange: (Boolean) -> Unit,
+    glassEffect: Boolean,
+    onGlassEffectChange: (Boolean) -> Unit,
     predictiveBackEnabled: Boolean,
     onPredictiveBackChange: (Boolean) -> Unit,
     updateChannel: AppSettings.UpdateChannel,
@@ -668,7 +678,7 @@ private fun MainScreen(
 
     Scaffold(
         topBar = {
-            if (floatingBottomBar && isRuntimeShaderSupported()) {
+            if (glassEffect && blurBars && isRuntimeShaderSupported()) {
                 // KSU 同款玻璃顶栏：progressiveBlur 随滚动渐显，backdrop 采样页面内容。
                 GlassTopAppBar(
                     title = if (currentPage == Page.Device) "Open DTBO" else currentPage.label,
@@ -859,6 +869,8 @@ private fun MainScreen(
                             onBlurBarsChange = onBlurBarsChange,
                             floatingBottomBar = floatingBottomBar,
                             onFloatingBottomBarChange = onFloatingBottomBarChange,
+                            glassEffect = glassEffect,
+                            onGlassEffectChange = onGlassEffectChange,
                             predictiveBackEnabled = predictiveBackEnabled,
                             onPredictiveBackChange = onPredictiveBackChange,
                             updateChannel = updateChannel,

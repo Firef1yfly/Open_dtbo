@@ -11,6 +11,7 @@ object AppSettings {
     private const val KEY_PREDICTIVE_BACK = "predictive_back_enabled"
     private const val KEY_BAR_BLUR = "bar_blur_enabled"
     private const val KEY_FLOATING_BOTTOM_BAR = "floating_bottom_bar_enabled"
+    private const val KEY_GLASS_EFFECT = "glass_effect_enabled"
     private const val KEY_WELCOME_VERSION = "welcome_done_version"
     private const val KEY_READONLY_ACK_VERSION = "readonly_ack_version"
     private const val KEY_UPDATE_CHANNEL = "update_channel"
@@ -81,6 +82,20 @@ object AppSettings {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_FLOATING_BOTTOM_BAR, enabled)
+            .apply()
+    }
+
+    /**
+     * 是否启用液态玻璃顶栏与玻璃按钮（依赖「模糊」，仅模糊开启时有意义）。
+     */
+    fun loadGlassEffect(context: Context): Boolean =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_GLASS_EFFECT, true)
+
+    fun saveGlassEffect(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_GLASS_EFFECT, enabled)
             .apply()
     }
 
