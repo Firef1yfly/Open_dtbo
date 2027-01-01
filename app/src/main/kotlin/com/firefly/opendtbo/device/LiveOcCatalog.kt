@@ -246,7 +246,7 @@ object LiveOcCatalog {
         if (parsedCached != null) Result.success(parsedCached)
         else Result.failure(
             IllegalStateException(
-                if (raw != null) "适配清单解析失败：内容格式无法识别"
+                if (raw != null) "适配清单解析失败（内容长度 ${raw.length} 字符，首字符=${raw.take(24).replace("\n", " ")}）：$trace"
                 else "无法获取适配清单：$trace，请检查网络/代理",
             ),
         )
