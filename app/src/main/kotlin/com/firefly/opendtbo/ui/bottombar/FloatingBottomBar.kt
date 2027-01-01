@@ -338,11 +338,12 @@ fun FloatingBottomBar(
                             shape = { pillShape },
                             effects = {
                                 padding = maxOf(padding, 40.dp.toPx())
-                                vibrancy()
-                                blur(4.dp.toPx(), 4.dp.toPx())
+                                // 细字（副标题/底部说明）经过 vibrancy + 24dp 折射会产生块状暗影，
+                                // 保留轻微折射与模糊即可，避免小字被采样成糊块。
+                                blur(8.dp.toPx(), 8.dp.toPx())
                                 lens(
-                                    refractionHeight = 24.dp.toPx(),
-                                    refractionAmount = 24.dp.toPx(),
+                                    refractionHeight = 8.dp.toPx(),
+                                    refractionAmount = 8.dp.toPx(),
                                 )
                             },
                             onDrawFront = { drawEdgeStroke(pillShape, baseHighlight.value, 0.75f) },
@@ -390,11 +391,10 @@ fun FloatingBottomBar(
                             backdrop = backdrop,
                             shape = { pillShape },
                             effects = {
-                                vibrancy()
-                                blur(4.dp.toPx(), 4.dp.toPx())
+                                blur(8.dp.toPx(), 8.dp.toPx())
                                 lens(
-                                    refractionHeight = 24.dp.toPx(),
-                                    refractionAmount = 24.dp.toPx(),
+                                    refractionHeight = 8.dp.toPx(),
+                                    refractionAmount = 8.dp.toPx(),
                                 )
                             },
                             onDrawSurface = { drawRect(containerColor) },
