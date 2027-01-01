@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.derivedStateOf
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
@@ -144,3 +146,15 @@ internal fun pageScrollModifier(scrollBehavior: ScrollBehavior?): Modifier {
         }
     }
 }
+
+/** KSU TopAppBarScroll 同款：列表可回滚或顶栏越界时判定内容已滚入顶栏下。 */
+@Composable
+internal fun rememberTopBarOverlap(
+    listState: LazyListState,
+    scrollBehavior: ScrollBehavior,
+    hasList: Boolean = true,
+): Boolean = remember(listState, scrollBehavior, hasList) {
+    derivedStateOf {
+        (hasList && listState.canScrollBackward) || scrollBehavior.state.overscrollOffset < -1f
+    }
+}.value

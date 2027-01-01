@@ -375,6 +375,8 @@ fun MiuixDemoApp() {
     // 首页绿色卡片下的小字：检查更新结果（启动静默检查，卡片点击已改为进入 DTBO 分区管理）。
     var updateStatus by remember { mutableStateOf("") }
     var isCheckingUpdate by remember { mutableStateOf(false) }
+    // 首页列表是否已滚入顶栏下：驱动 GlassTopAppBar 的 isContentScrolled 形态（KSU 同款）。
+    var homeContentScrolled by remember { mutableStateOf(false) }
     var lastCheckChannel by remember { mutableStateOf(updateChannel) }
     var manualCheckNonce by remember { mutableStateOf(0) }
 
@@ -713,6 +715,8 @@ fun MiuixDemoApp() {
                         updateStatus = updateStatus,
                         isCheckingUpdate = isCheckingUpdate,
                         onRefreshUpdate = { manualCheckNonce++ },
+                        onContentScrolledChange = { homeContentScrolled = it },
+                        homeContentScrolled = homeContentScrolled,
                         onBatteryTabClick = {
                             if (!AppState.batteryWarningShown) {
                                 AppState.batteryWarningShown = true
@@ -1032,6 +1036,8 @@ private fun MainScreen(
     updateStatus: String,
     isCheckingUpdate: Boolean,
     onRefreshUpdate: () -> Unit,
+    onContentScrolledChange: (Boolean) -> Unit,
+    homeContentScrolled: Boolean,
     onBatteryTabClick: () -> Unit,
     rootRecheckResult: String?,
     onRecheckRoot: () -> Unit,
@@ -1081,6 +1087,7 @@ private fun MainScreen(
                     title = if (settlePage == Page.Device) "Open DTBO" else settlePage.label,
                     expandable = !useRail,
                     progressiveBlur = true,
+                    isContentScrolled = settlePage == Page.Device && homeContentScrolled,
                     titleAlpha = LocalRailTitleAlpha.current,
                     centerObstructionStart = LocalRailCenterObstructionStart.current(),
                     contentModifier = Modifier.glassPageTopBarInsets(LocalRailStart.current),
@@ -1191,6 +1198,7 @@ private fun MainScreen(
                     onOpenDtbo = onOpenDtbo,
                     isCheckingUpdate = isCheckingUpdate,
                     onRefreshUpdate = onRefreshUpdate,
+                    onContentScrolledChange = onContentScrolledChange,
                     rootRecheckResult = rootRecheckResult,
                     onRecheckRoot = onRecheckRoot,
                     onShowAbout = onShowAbout,

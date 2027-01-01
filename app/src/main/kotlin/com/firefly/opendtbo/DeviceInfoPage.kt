@@ -30,6 +30,7 @@ import com.firefly.opendtbo.ui.component.GlassTextCard
 import com.firefly.opendtbo.ui.component.WarningCard
 import com.firefly.opendtbo.ui.component.WarningLevel
 import com.firefly.opendtbo.ui.theme.pageScrollModifier
+import com.firefly.opendtbo.ui.theme.rememberTopBarOverlap
 import com.firefly.opendtbo.ui.theme.LocalBlurEnabled
 import com.firefly.opendtbo.ui.theme.LocalDialogBackdrop
 import com.firefly.opendtbo.ui.theme.overScrollTopAppBar
@@ -73,6 +74,7 @@ fun DeviceInfoPage(
     scrollBehavior: ScrollBehavior? = null,
     isCheckingUpdate: Boolean = false,
     onRefreshUpdate: (() -> Unit)? = null,
+    onContentScrolledChange: ((Boolean) -> Unit)? = null,
     rootRecheckResult: String? = null,
     onRecheckRoot: (() -> Unit)? = null,
     onShowAbout: (() -> Unit)? = null,
@@ -80,6 +82,11 @@ fun DeviceInfoPage(
     var info by remember { mutableStateOf(AppState.deviceInfo) }
     var loading by remember { mutableStateOf(AppState.deviceInfo == null) }
     val listState = rememberLazyListState()
+    // KSU rememberTopBarOverlap 同款：列表可回滚/顶栏越界时顶栏切到「内容已滚入」形态。
+    val contentScrolled = scrollBehavior?.let { rememberTopBarOverlap(listState, it) } ?: false
+    androidx.compose.runtime.LaunchedEffect(contentScrolled) {
+        onContentScrolledChange?.invoke(contentScrolled)
+    }
 
     LaunchedEffect(Unit) {
         info = AppState.ensureDeviceInfo(BuildConfig.VERSION_NAME)
