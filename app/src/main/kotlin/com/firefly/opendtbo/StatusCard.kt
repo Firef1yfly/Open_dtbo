@@ -13,6 +13,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -26,19 +31,13 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close
-import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.icon.symbol.Refresh
-import top.yukonga.miuix.kmp.icon.symbol.Rocket
-import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 /**
  * 首页状态卡，严格对齐 KernelSU HomeMiuix.StatusCard：
  * 动态取色走 secondaryContainerVariant / primary；静态浅色 0xFFDFFAE4、深色 0xFF1A3825，
- * 水印 0xFF36D167，单枚 110dp 原生图标贴右下外移、被卡片圆角裁切。
+ * 水印 0xFF36D167，单枚 110dp 的 KSU 同款 Material Rounded 描边图标贴右下外移、被卡片圆角裁切。
  * 主标题 22sp SemiBold，版本行 15sp，不附加自定义徽章。
  *
  * @param accessLevel 当前访问级别；null = 仍在检测。
@@ -63,10 +62,10 @@ fun RootStatusCard(
     val accent: Color
     val title: String
     val watermark = when (accessLevel) {
-        AccessLevel.FULL -> MiuixIcons.Symbol.Ok
-        AccessLevel.TEMP_OC -> MiuixIcons.Symbol.Rocket
-        AccessLevel.READ_ONLY -> MiuixIcons.Symbol.Close
-        null -> MiuixIcons.Symbol.Refresh
+        AccessLevel.FULL -> Icons.Rounded.CheckCircleOutline
+        AccessLevel.TEMP_OC -> Icons.Rounded.RocketLaunch
+        AccessLevel.READ_ONLY -> Icons.Rounded.ErrorOutline
+        null -> Icons.Rounded.Refresh
     }
 
     when (accessLevel) {
@@ -102,7 +101,7 @@ fun RootStatusCard(
         }
     }
     val subtitleColor = if (accessLevel == AccessLevel.READ_ONLY) colors.onSurfaceVariantSummary else titleColor
-    val watermarkVector: ImageVector = watermark.toImageVector()
+    val watermarkVector: ImageVector = watermark
 
     Row(
         modifier = modifier

@@ -14,8 +14,8 @@ android {
         applicationId = "com.firefly.opendtbo"
         minSdk = 33
         targetSdk = 37
-        versionCode = 48
-        versionName = "2.20-dev7"
+        versionCode = 49
+        versionName = "2.20-dev8"
     }
 
     buildTypes {
@@ -47,6 +47,7 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
+    implementation(libs.androidx.compose.material.icons.extended)
 
     implementation(libs.miuix.ui)
     implementation(libs.miuix.preference)

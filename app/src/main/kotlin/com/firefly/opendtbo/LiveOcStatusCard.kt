@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -25,11 +29,6 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close
-import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.icon.symbol.Refresh
-import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import com.firefly.opendtbo.device.LiveOcCatalog
@@ -56,7 +55,8 @@ enum class LiveOcSupportState {
 /**
  * 临时屏幕超频的状态卡，与首页 [RootStatusCard] 同构、对齐 KernelSU HomeMiuix.StatusCard：
  * 受支持 = 首页同款浅绿与绿色水印；不支持 = 首页同款浅红与红色水印；
- * 检测中 = 中性底 + 原生进度指示。110dp 单枚图标水印溢出右下角，22sp 主标题 + 15sp 摘要。
+ * 检测中 = 中性底 + 原生进度指示。110dp 单枚 KSU 同款 Material Rounded 描边图标水印溢出右下角，
+ * 22sp 主标题 + 15sp 摘要。
  */
 @Composable
 fun LiveOcStatusCard(
@@ -74,9 +74,9 @@ fun LiveOcStatusCard(
     val accent: Color
     val title: String
     val watermark = when (state) {
-        LiveOcSupportState.Supported -> MiuixIcons.Symbol.Ok
-        LiveOcSupportState.Unsupported -> MiuixIcons.Symbol.Close
-        LiveOcSupportState.Checking -> MiuixIcons.Symbol.Refresh
+        LiveOcSupportState.Supported -> Icons.Rounded.CheckCircleOutline
+        LiveOcSupportState.Unsupported -> Icons.Rounded.ErrorOutline
+        LiveOcSupportState.Checking -> Icons.Rounded.Refresh
     }
 
     when (state) {
@@ -112,7 +112,7 @@ fun LiveOcStatusCard(
         }
     }
     val subtitleColor = if (state == LiveOcSupportState.Checking) colors.onSurfaceVariantSummary else titleColor
-    val watermarkVector: ImageVector = watermark.toImageVector()
+    val watermarkVector: ImageVector = watermark
 
     Row(
         modifier = modifier
