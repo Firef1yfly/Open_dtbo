@@ -15,6 +15,7 @@ object AppSettings {
     private const val KEY_WELCOME_VERSION = "welcome_done_version"
     private const val KEY_READONLY_ACK_VERSION = "readonly_ack_version"
     private const val KEY_UPDATE_CHANNEL = "update_channel"
+    private const val KEY_LIVE_OC_SUPPORT_CHECKED = "live_oc_support_checked"
 
     /** 版本更新渠道：稳定版仅接收稳定版更新，开发版接收开发版与稳定版更新。 */
     enum class UpdateChannel(val label: String, val tagSuffix: String) {
@@ -37,6 +38,17 @@ object AppSettings {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_UPDATE_CHANNEL, channel.name)
+            .apply()
+    }
+
+    fun loadLiveOcSupportChecked(context: Context): Boolean =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_LIVE_OC_SUPPORT_CHECKED, false)
+
+    fun saveLiveOcSupportChecked(context: Context) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_LIVE_OC_SUPPORT_CHECKED, true)
             .apply()
     }
 

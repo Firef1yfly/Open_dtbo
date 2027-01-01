@@ -1,38 +1,64 @@
 package com.firefly.opendtbo
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import com.firefly.opendtbo.ui.component.GlassTextCard
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
-import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import com.firefly.opendtbo.ui.component.WarningCard
+import com.firefly.opendtbo.ui.component.WarningLevel
 import com.firefly.opendtbo.ui.theme.LocalBlurEnabled
 import com.firefly.opendtbo.ui.theme.LocalDialogBackdrop
+import com.firefly.opendtbo.ui.theme.overScrollTopAppBar
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.PullToRefresh
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.BookCourseSchedule
+import top.yukonga.miuix.kmp.icon.symbol.Favorites
+import top.yukonga.miuix.kmp.icon.symbol.Filter
+import top.yukonga.miuix.kmp.icon.symbol.Fingerprint
+import top.yukonga.miuix.kmp.icon.symbol.PhoneBackupRestore
+import top.yukonga.miuix.kmp.icon.symbol.Processor
+import top.yukonga.miuix.kmp.icon.symbol.SecurityCheck
+import top.yukonga.miuix.kmp.icon.symbol.Tags
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import com.firefly.opendtbo.device.DeviceInfo
+import androidx.compose.ui.focus.focusRestorer
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 @Composable
 fun DeviceInfoPage(
@@ -43,24 +69,42 @@ fun DeviceInfoPage(
     onUpdateClick: (UpdateChecker.UpdateInfo) -> Unit,
     updateStatus: String,
     onOpenDtbo: () -> Unit,
+    scrollBehavior: ScrollBehavior? = null,
+    isCheckingUpdate: Boolean = false,
+    onRefreshUpdate: (() -> Unit)? = null,
+    rootRecheckResult: String? = null,
+    onRecheckRoot: (() -> Unit)? = null,
+    onShowAbout: (() -> Unit)? = null,
 ) {
     var info by remember { mutableStateOf(AppState.deviceInfo) }
     var loading by remember { mutableStateOf(AppState.deviceInfo == null) }
+    val listState = rememberLazyListState()
 
     LaunchedEffect(Unit) {
         info = AppState.ensureDeviceInfo(BuildConfig.VERSION_NAME)
         loading = false
     }
 
-    // Bottom inset lives in contentPadding (not a padding modifier) so list items
-    // scroll *under* the blurred navigation bar instead of stopping above it.
-    LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(
-            top = innerPadding.calculateTopPadding(),
-            bottom = innerPadding.calculateBottomPadding(),
-        ),
-    ) {
+    val hasUpdate = updateInfo != null && updateInfo.version != ignoredVersion
+    val listModifier = if (scrollBehavior != null) {
+        Modifier.focusRestorer()
+            .scrollEndHaptic()
+            .overScrollTopAppBar(scrollBehavior)
+            .nestedScroll(scrollBehavior.nestedScrollConnection)
+    } else {
+        Modifier
+    }
+    val refreshTexts = listOf("下拉检查更新", "松手开始检查", "正在检查更新…", "检查完成")
+    val pageContent: @Composable () -> Unit = {
+        LazyColumn(
+            modifier = listModifier.fillMaxWidth(),
+            state = listState,
+            contentPadding = PaddingValues(
+                top = innerPadding.calculateTopPadding(),
+                bottom = innerPadding.calculateBottomPadding(),
+            ),
+            overscrollEffect = null,
+        ) {
         item(key = "root_status_card") {
             RootStatusCard(
                 accessLevel = if (loading && AppState.deviceInfo == null) null else AppState.accessLevel,
@@ -70,63 +114,215 @@ fun DeviceInfoPage(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
-        // New-version banner right below the green status card. Shown whenever a
-        // newer release exists and the user hasn't ignored that version.
-        if (updateInfo != null && updateInfo.version != ignoredVersion) {
-            item(key = "update_banner") {
-                UpdateBanner(info = updateInfo, onClick = { onUpdateClick(updateInfo) })
+        item(key = "access_warning") {
+            AnimatedVisibility(
+                visible = AppState.accessLevel != AccessLevel.FULL,
+                enter = fadeIn() + expandVertically(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    WarningCard(
+                        message = if (AppState.accessLevel == AccessLevel.TEMP_OC) {
+                            "临时 Root 模式：仅可使用「临时屏幕超频」，分区修改与刷入已禁用"
+                        } else {
+                            "只读预览模式：修改、刷入与备份操作已禁用"
+                        },
+                        level = WarningLevel.Error,
+                        action = if (onRecheckRoot != null) {
+                            {
+                                TextButton(
+                                    text = "检测",
+                                    onClick = onRecheckRoot,
+                                    colors = ButtonDefaults.textButtonColors(
+                                        color = MiuixTheme.colorScheme.surfaceContainer,
+                                        disabledColor = MiuixTheme.colorScheme.surfaceContainer,
+                                        textColor = MiuixTheme.colorScheme.onErrorContainer,
+                                        disabledTextColor = MiuixTheme.colorScheme.onErrorContainer,
+                                    ),
+                                    insideMargin = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        } else null,
+                    )
+                    if (rootRecheckResult != null) {
+                        WarningCard(
+                            message = rootRecheckResult,
+                            level = WarningLevel.Notice,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "update_banner") {
+            AnimatedVisibility(
+                visible = hasUpdate,
+                enter = fadeIn() + expandVertically(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                if (updateInfo != null) {
+                    WarningCard(
+                        message = "检测到新版本（${updateInfo.version}），点击更新",
+                        level = WarningLevel.Notice,
+                        onClick = { onUpdateClick(updateInfo) },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
             }
         }
         info?.let { data ->
-            for ((groupTitle, entries) in data.toGroups()) {
-                item(key = "title_$groupTitle") {
-                    SmallTitle(text = groupTitle)
-                }
-                item(key = "card_$groupTitle") {
-                    GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                        entries.forEach { entry ->
-                            BasicComponent(
-                                title = entry.label,
-                                summary = entry.value,
+            item(key = "info_card") {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GlassTextCard {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            InfoText(
+                                icon = MiuixIcons.Symbol.Processor.toImageVector(SymbolWeights.Medium),
+                                title = "内核版本",
+                                content = data.kernelVersion,
+                                bottomPadding = 0.dp,
+                            )
+                            InfoText(
+                                icon = MiuixIcons.Symbol.PhoneBackupRestore.toImageVector(SymbolWeights.Medium),
+                                title = "设备型号",
+                                content = data.deviceCodename,
+                                bottomPadding = 0.dp,
+                            )
+                            InfoText(
+                                icon = MiuixIcons.Symbol.Fingerprint.toImageVector(SymbolWeights.Regular),
+                                title = "系统指纹",
+                                content = data.fingerprint,
+                                bottomPadding = 0.dp,
+                            )
+                        }
+                    }
+                    GlassTextCard {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            InfoText(
+                                icon = MiuixIcons.Symbol.SecurityCheck.toImageVector(SymbolWeights.Medium),
+                                title = "SELinux 状态",
+                                content = data.selinuxStatus,
+                                bottomPadding = 0.dp,
+                            )
+                            InfoText(
+                                icon = MiuixIcons.Symbol.Filter.toImageVector(SymbolWeights.Medium),
+                                title = "DTBO 可读写性",
+                                content = data.dtboWritable,
+                                bottomPadding = 0.dp,
+                            )
+                            InfoText(
+                                icon = MiuixIcons.Symbol.Tags.toImageVector(SymbolWeights.Medium),
+                                title = "活跃面板",
+                                content = data.activePanel,
+                                bottomPadding = 0.dp,
                             )
                         }
                     }
                 }
             }
         }
+        if (onShowAbout != null) {
+            item(key = "support_links") {
+                SupportLinks(
+                    onShowAbout = onShowAbout,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        }
     }
-
-    if (loading) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { }
+    }
+    if (onRefreshUpdate != null) {
+        PullToRefresh(
+            isRefreshing = isCheckingUpdate,
+            onRefresh = onRefreshUpdate,
+            refreshTexts = refreshTexts,
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(top = innerPadding.calculateTopPadding()),
+            content = { pageContent() },
+        )
+    } else {
+        pageContent()
     }
 }
 
-/**
- * Clickable banner shown under the status card when a newer release is available.
- * Uses Miuix [ArrowPreference] so the row is natively clickable with an arrow.
- */
 @Composable
-private fun UpdateBanner(info: UpdateChecker.UpdateInfo, onClick: () -> Unit) {
+private fun InfoText(
+    icon: ImageVector,
+    title: String,
+    content: String,
+    bottomPadding: androidx.compose.ui.unit.Dp = 24.dp,
+) {
     val colors = MiuixTheme.colorScheme
-    Card(
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-        colors = CardDefaults.defaultColors(
-            color = colors.errorContainer,
-            contentColor = colors.onErrorContainer,
-        ),
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = bottomPadding),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            modifier = Modifier.padding(end = 12.dp).size(24.dp),
+            tint = colors.onSurface,
+        )
+        Column {
+            Text(
+                text = title,
+                fontSize = MiuixTheme.textStyles.headline1.fontSize,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
+            )
+            Text(
+                text = content,
+                fontSize = MiuixTheme.textStyles.body2.fontSize,
+                color = colors.onSurfaceVariantSummary,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SupportLinks(
+    onShowAbout: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Card(modifier = modifier) {
         ArrowPreference(
-            title = "检测到新版本（${info.version}）",
-            summary = "点击更新",
-            onClick = onClick,
-            titleColor = BasicComponentDefaults.titleColor(
-                color = colors.onErrorContainer,
-                disabledColor = colors.onErrorContainer,
-            ),
-            summaryColor = BasicComponentDefaults.summaryColor(
-                color = colors.onErrorContainer,
-                disabledColor = colors.onErrorContainer,
-            ),
+            title = "支持项目",
+            summary = "在 GitHub 上反馈问题或贡献代码",
+            startAction = {
+                Icon(
+                    imageVector = MiuixIcons.Symbol.Favorites.toImageVector(SymbolWeights.Medium),
+                    contentDescription = null,
+                    modifier = Modifier.padding(end = 6.dp),
+                    tint = MiuixTheme.colorScheme.onBackground,
+                )
+            },
+            onClick = {
+                runCatching {
+                    context.startActivity(
+                        android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("${AboutInfo.REPO_URL}/issues"),
+                        ),
+                    )
+                }
+            },
+        )
+        ArrowPreference(
+            title = "了解 Open DTBO",
+            summary = "开源许可与依赖说明",
+            startAction = {
+                Icon(
+                    imageVector = MiuixIcons.Symbol.BookCourseSchedule.toImageVector(SymbolWeights.Medium),
+                    contentDescription = null,
+                    modifier = Modifier.padding(end = 6.dp),
+                    tint = MiuixTheme.colorScheme.onBackground,
+                )
+            },
+            onClick = onShowAbout,
         )
     }
 }
@@ -148,7 +344,6 @@ fun SettingsPage(
     onUpdateChannelChange: (AppSettings.UpdateChannel) -> Unit,
     onShowAbout: () -> Unit,
 ) {
-    // 玻璃下拉的采样源：模糊关闭时为 null，回退 Overlay 版。
     val dropdownBackdrop = LocalDialogBackdrop.current
     val useGlassDropdown = LocalBlurEnabled.current && isRuntimeShaderSupported() && dropdownBackdrop != null
     LazyColumn(

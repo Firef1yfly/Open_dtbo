@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -16,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -37,6 +37,7 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 import com.firefly.opendtbo.device.DeviceInfoCollector
@@ -61,14 +62,13 @@ fun LiveOcPage(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var state by remember { mutableStateOf(OcState.Loading) }
-    var match by remember { mutableStateOf<LiveOcCatalog.Match?>(null) }
-    var catalogUpdatedAt by remember { mutableStateOf<String?>(null) }
-    var selectedEntry by remember { mutableStateOf<LiveOcCatalog.Entry?>(null) }
+    var state by AppState::liveOcState
+    var match by AppState::liveOcMatch
+    var selectedEntry by AppState::liveOcSelectedEntry
     val selectedEntryId = selectedKoId
-    var message by remember { mutableStateOf("正在检查适配…") }
-    var busy by remember { mutableStateOf(false) }
-    var currentHz by remember { mutableStateOf<Float?>(null) }
+    var message by AppState::liveOcMessage
+    var busy by AppState::liveOcBusy
+    var currentHz by AppState::liveOcCurrentHz
 
     /**
      * 清理残留状态：卸载已驻留模块、恢复残留设置。
@@ -173,43 +173,47 @@ fun LiveOcPage(
         state = OcState.Ready
     }
 
-    fun loadCatalog() {
+    fun applyCatalogMatch(m: LiveOcCatalog.Match?, refreshRuntimeStatus: Boolean) {
+        match = m
+        if (m == null) {
+            selectedEntry = null
+            state = OcState.Unsupported
+            message = "暂无适配结果，可下拉检查云端更新"
+            return
+        }
+        val chosen = m.candidates.firstOrNull { it.id == selectedEntryId }
+            ?: m.candidates.firstOrNull { it.id == selectedEntry?.id }
+            ?: m.entry
+            ?: m.candidates.firstOrNull()
+        selectedEntry = chosen
+        if (m.entry == null) {
+            state = OcState.Unsupported
+            message = m.reason
+            AppState.liveOcRuntimeStatusChecked = true
+        } else if (refreshRuntimeStatus) {
+            refreshStatus(m.entry)
+            AppState.liveOcRuntimeStatusChecked = true
+        } else if (state == OcState.Loading) {
+            state = OcState.Ready
+            message = "已匹配适配，可以临时启用"
+        }
+    }
+
+    fun refreshCatalogFromCloud() {
+        if (AppState.liveOcCatalogLoading || busy) return
         scope.launch {
-            state = OcState.Loading
-            message = "正在检查适配…"
-            val result = withContext(Dispatchers.IO) {
-                LiveOcCatalog.load(context.cacheDir).mapCatching { catalog ->
-                    val info = AppState.ensureDeviceInfo(BuildConfig.VERSION_NAME)
-                    catalogUpdatedAt = catalog?.updatedAt
-                    if (catalog == null) {
-                        LiveOcCatalog.Match(null, "无法获取适配清单，请检查网络")
-                    } else {
-                        LiveOcCatalog.match(
-                            catalog,
-                            info.deviceCodename,
-                            info.kernelVersion,
-                        )
-                    }
-                }
-            }
+            val result = AppState.ensureLiveOcCatalog(context, force = true)
             result.fold(
-                onSuccess = { m ->
-                    match = m
-                    // 默认选中内核精确匹配的条目；无匹配时优先选同机型最新版本供查看/选择。
-                    selectedEntry = m.entry ?: m.candidates.firstOrNull()
-                    if (m.entry != null) {
-                        refreshStatus(m.entry)
+                onSuccess = { applyCatalogMatch(it, refreshRuntimeStatus = true) },
+                onFailure = { error ->
+                    val cached = AppState.liveOcMatch
+                    if (cached != null) {
+                        applyCatalogMatch(cached, refreshRuntimeStatus = false)
+                        message = "云端更新失败，继续使用已缓存适配：${error.message ?: "网络错误"}"
                     } else {
                         state = OcState.Unsupported
-                        message = m.reason
+                        message = "云端更新失败：${error.message ?: "网络错误"}"
                     }
-                },
-                onFailure = {
-                    state = OcState.Unsupported
-                    catalogUpdatedAt = null
-                    selectedEntry = null
-                    match = LiveOcCatalog.Match(null, it.message ?: "无法检查适配")
-                    message = match?.reason ?: "无法检查适配"
                 },
             )
         }
@@ -398,7 +402,16 @@ fun LiveOcPage(
         }
     }
 
-    LaunchedEffect(Unit) { loadCatalog() }
+    // 页面进入只消费首次检测或本地缓存，不再主动访问云端。
+    LaunchedEffect(Unit) {
+        if (!AppState.liveOcCatalogChecked) {
+            AppState.restoreLiveOcCatalogCache(context)
+        }
+        applyCatalogMatch(
+            AppState.liveOcMatch,
+            refreshRuntimeStatus = !AppState.liveOcRuntimeStatusChecked,
+        )
+    }
 
     // 二级页选中版本后回传：按内核 release 精确匹配判定是否支持，而非按条目 ID。
     // 同一内核可存在多个 KO 版本（如 v3.1 推荐 / v3.0 对照），不应因选中非默认条目而误报「不支持」。
@@ -410,7 +423,10 @@ fun LiveOcPage(
         if (chosen != null && currentKernel != null &&
             chosen.kernelRelease.trim() == currentKernel
         ) {
-            refreshStatus(chosen)
+            if (selectedEntryId != null || !AppState.liveOcRuntimeStatusChecked) {
+                refreshStatus(chosen)
+                AppState.liveOcRuntimeStatusChecked = true
+            }
         } else if (chosen != null) {
             state = OcState.Unsupported
             message = "内核版本不匹配：需要 ${chosen.kernelRelease}，当前 $currentKernel"
@@ -423,152 +439,159 @@ fun LiveOcPage(
     val readOnly = AppState.accessLevel == AccessLevel.READ_ONLY
     val (supportState, supportSummary) = LiveOcSupportState(state, match, entry)
 
-    LazyColumn(
+    PullToRefresh(
+        isRefreshing = AppState.liveOcCatalogLoading,
+        onRefresh = { refreshCatalogFromCloud() },
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(
-            top = innerPadding.calculateTopPadding(),
-            bottom = innerPadding.calculateBottomPadding(),
-        ),
+        contentPadding = PaddingValues(top = innerPadding.calculateTopPadding()),
     ) {
-        item(key = "oc_title") {
-            SmallTitle(text = "临时屏幕超频")
-        }
-        item(key = "oc_status_card") {
-            LiveOcStatusCard(
-                state = supportState,
-                summary = supportSummary,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                onClick = { onOpenKoSelector(match) },
-            )
-        }
-        if (state == OcState.Loading) {
-            item(key = "oc_wait_hint") {
-                GlassTextCard(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                    BasicComponent(
-                        title = "正在检查适配",
-                        summary = "正在读取设备与内核信息并比对适配清单。",
-                    )
-                }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                top = innerPadding.calculateTopPadding(),
+                bottom = innerPadding.calculateBottomPadding(),
+            ),
+        ) {
+            item(key = "oc_title") {
+                SmallTitle(text = "临时屏幕超频")
             }
-        } else {
-            item(key = "oc_state") {
-                GlassTextCard(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                    BasicComponent(
-                        title = "当前刷新率",
-                        summary = currentHz?.let { LiveOcController.formatHz(it) } ?: "读取中…",
-                    )
-                    BasicComponent(
-                        title = "状态",
-                        summary = message,
-                        // 依据：S-1/M-3 回滚或复核失败时用醒目错误色提示需人工处理/重启。
-                        summaryColor = if (state == OcState.Error) {
-                            BasicComponentDefaults.summaryColor(
-                                color = MiuixTheme.colorScheme.error,
-                                disabledColor = MiuixTheme.colorScheme.error,
-                            )
-                        } else {
-                            BasicComponentDefaults.summaryColor(
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                disabledColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                        },
-                    )
-                }
+            item(key = "oc_status_card") {
+                LiveOcStatusCard(
+                    state = supportState,
+                    summary = supportSummary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    onClick = { onOpenKoSelector(match) },
+                )
             }
-        }
-
-        if (entry != null) {
-            item(key = "oc_actions") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+            if (state == OcState.Loading) {
+                item(key = "oc_wait_hint") {
+                    GlassTextCard(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
-                    val deprecated = entry.status.equals("deprecated", ignoreCase = true)
-                    if (deprecated && !active) {
-                        Text(
-                            text = "此版本已弃用，仅作对照/回退参考；在 App 运行时启用会导致显示异常，不可启用。",
-                            style = MiuixTheme.textStyles.body2,
-                            color = MiuixTheme.colorScheme.error,
-                            modifier = Modifier.padding(bottom = 10.dp),
+                        BasicComponent(
+                            title = "正在检查适配",
+                            summary = "正在读取设备与内核信息并比对适配清单。",
                         )
                     }
-                    if (!active) {
-                        Card(
-                            modifier = Modifier.padding(bottom = 10.dp),
-                            colors = CardDefaults.defaultColors(),
-                        ) {
-                            BasicComponent(
-                                title = "启用提示",
-                                summary = "启用会加载内核模块并重启显示服务，系统界面将短暂重启且需重启才完全生效；模块常驻直到卸载，恢复原厂需点「恢复原厂」卸载模块并重启。重启完成后请解锁并重新打开本应用、回到本页，以完成刷新率设置。",
+                }
+            } else {
+                item(key = "oc_state") {
+                    GlassTextCard(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                        BasicComponent(
+                            title = "当前刷新率",
+                            summary = currentHz?.let { LiveOcController.formatHz(it) } ?: "读取中…",
+                        )
+                        BasicComponent(
+                            title = "状态",
+                            summary = message,
+                            // 依据：S-1/M-3 回滚或复核失败时用醒目错误色提示需人工处理/重启。
+                            summaryColor = if (state == OcState.Error) {
+                                BasicComponentDefaults.summaryColor(
+                                    color = MiuixTheme.colorScheme.error,
+                                    disabledColor = MiuixTheme.colorScheme.error,
+                                )
+                            } else {
+                                BasicComponentDefaults.summaryColor(
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    disabledColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (entry != null) {
+                item(key = "oc_actions") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        val deprecated = entry.status.equals("deprecated", ignoreCase = true)
+                        if (deprecated && !active) {
+                            Text(
+                                text = "此版本已弃用，仅作对照/回退参考；在 App 运行时启用会导致显示异常，不可启用。",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.error,
+                                modifier = Modifier.padding(bottom = 10.dp),
                             )
                         }
-                    }
-                    Button(
-                        onClick = {
-                            when {
-                                active && entry.profile != null -> restoreFromProfile(entry)
-                                active -> disable(entry)
-                                else -> enable(entry)
+                        if (!active) {
+                            Card(
+                                modifier = Modifier.padding(bottom = 10.dp),
+                                colors = CardDefaults.defaultColors(),
+                            ) {
+                                BasicComponent(
+                                    title = "启用提示",
+                                    summary = "启用会加载内核模块并重启显示服务，系统界面将短暂重启且需重启才完全生效；模块常驻直到卸载，恢复原厂需点「恢复原厂」卸载模块并重启。重启完成后请解锁并重新打开本应用、回到本页，以完成刷新率设置。",
+                                )
                             }
-                        },
-                        enabled = !busy && !readOnly && (active || !deprecated),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                    ) {
-                        Text(
-                            text = when {
-                                busy -> "处理中…"
-                                active && entry.profile != null -> "恢复原厂（卸载模块并重启）"
-                                active -> "关闭临时超频"
-                                deprecated -> "此版本不可启用"
-                                else -> "启用临时超频"
-                            }
+                        }
+                        Button(
+                            onClick = {
+                                when {
+                                    active && entry.profile != null -> restoreFromProfile(entry)
+                                    active -> disable(entry)
+                                    else -> enable(entry)
+                                }
+                            },
+                            enabled = !busy && !readOnly && (active || !deprecated),
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColorsPrimary(),
+                        ) {
+                            Text(
+                                text = when {
+                                    busy -> "处理中…"
+                                    active && entry.profile != null -> "恢复原厂（卸载模块并重启）"
+                                    active -> "关闭临时超频"
+                                    deprecated -> "此版本不可启用"
+                                    else -> "启用临时超频"
+                                }
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(
+                            text = "选择 KO 版本",
+                            onClick = { onOpenKoSelector(match) },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
-                    TextButton(
-                        text = "选择 KO 版本",
-                        onClick = { onOpenKoSelector(match) },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
-            }
-        } else {
-            item(key = "oc_unsupported") {
-                GlassTextCard(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                    BasicComponent(title = "当前设备不支持临时屏幕超频")
-                    if (!kernelRelease.isNullOrBlank()) {
-                        BasicComponent(title = "当前内核", summary = kernelRelease)
-                    }
-                    if (readOnly) {
+            } else {
+                item(key = "oc_unsupported") {
+                    GlassTextCard(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                        BasicComponent(title = "当前设备不支持临时屏幕超频")
+                        if (!kernelRelease.isNullOrBlank()) {
+                            BasicComponent(title = "当前内核", summary = kernelRelease)
+                        }
+                        if (readOnly) {
+                            BasicComponent(
+                                title = "只读预览模式",
+                                summary = "未检测到 Root 权限，无法加载内核模块",
+                                summaryColor = BasicComponentDefaults.summaryColor(
+                                    color = MiuixTheme.colorScheme.error,
+                                    disabledColor = MiuixTheme.colorScheme.error,
+                                ),
+                            )
+                        }
                         BasicComponent(
-                            title = "只读预览模式",
-                            summary = "未检测到 Root 权限，无法加载内核模块",
+                            title = "原因",
+                            summary = match?.reason ?: message,
                             summaryColor = BasicComponentDefaults.summaryColor(
-                                color = MiuixTheme.colorScheme.error,
-                                disabledColor = MiuixTheme.colorScheme.error,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                disabledColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             ),
                         )
                     }
-                    BasicComponent(
-                        title = "原因",
-                        summary = match?.reason ?: message,
-                        summaryColor = BasicComponentDefaults.summaryColor(
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            disabledColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        ),
-                    )
                 }
             }
         }
-    }
 
+    }
 }

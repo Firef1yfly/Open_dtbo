@@ -1,24 +1,26 @@
 package com.firefly.opendtbo
 
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.firefly.opendtbo.ui.component.StatusTag
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
@@ -29,22 +31,15 @@ import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Rocket
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 /**
- * 首页状态卡，视觉对齐 KernelSU 首页的状态卡：
- * 浅绿底色、粗体主标题承载当前模式、灰色副标题带版本号，
- * 右下角一枚大号原生图标水印溢出卡片边缘、被圆角裁切。
- *
- * 三态配色（按权限模式，不再按 Root 是否授权）：
- * - 完整模式：浅绿底 + 深色标题 + 绿色勾水印，标题「工作中[完整模式]」
- * - 临时超频模式：浅绿底 + 深色标题 + 绿色火箭水印，标题「工作中[临时超频]」
- * - 只读预览模式：浅红底 + 深色标题 + 红色叉水印，标题「工作中[只读预览]」
- * - 检测中：中性底 + 灰色标题，标题「检测中[模式]」
- *
- * 字号取自 [MiuixTheme]，容器色按 Miuix [Colors.copy] 的语义派生，
- * 深色模式换用暗底亮字，保持与系统主题一致。
+ * 首页状态卡，对齐 KernelSU HomeMiuix.StatusCard：
+ * 动态取色优先（secondaryContainerVariant / primary），静态模式用明暗双套浅绿/浅红；
+ * 右下角一枚 110dp 原生图标水印溢出卡片边缘，主标题 22sp SemiBold，
+ * 版本行右侧带权限徽章。
  *
  * @param accessLevel 当前访问级别；null = 仍在检测。
  * @param appVersion 副标题里显示的软件版本。
@@ -61,12 +56,14 @@ fun RootStatusCard(
 ) {
     val colors = MiuixTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
+    val dynamic = MiuixTheme.isDynamicColor
 
     val container: Color
     val titleColor: Color
     val subtitleColor: Color
     val accent: Color
     val title: String
+    val badgeLabel: String?
     val watermark = when (accessLevel) {
         AccessLevel.FULL -> MiuixIcons.Symbol.Ok
         AccessLevel.TEMP_OC -> MiuixIcons.Symbol.Rocket
@@ -75,28 +72,30 @@ fun RootStatusCard(
     }
 
     when (accessLevel) {
-        AccessLevel.FULL -> {
-            container = StatusTone.Success.container(dark)
-            titleColor = colors.onSurface
+        AccessLevel.FULL, AccessLevel.TEMP_OC -> {
+            container = if (dynamic) {
+                colors.secondaryContainerVariant
+            } else {
+                StatusTone.Success.container(dark)
+            }
+            titleColor = if (dynamic) colors.onSecondaryContainerVariant else colors.onSurfaceContainer
             subtitleColor = colors.onSurfaceVariantSummary
-            accent = StatusTone.Success.accent(dark)
-            title = "工作中[完整模式]"
-        }
-
-        AccessLevel.TEMP_OC -> {
-            container = StatusTone.Success.container(dark)
-            titleColor = colors.onSurface
-            subtitleColor = colors.onSurfaceVariantSummary
-            accent = StatusTone.Success.accent(dark)
-            title = "工作中[临时超频]"
+            accent = if (dynamic) {
+                colors.primary.copy(alpha = 0.8f)
+            } else {
+                StatusTone.Success.accent(dark)
+            }
+            title = if (accessLevel == AccessLevel.FULL) "工作中[完整模式]" else "工作中[临时超频]"
+            badgeLabel = if (accessLevel == AccessLevel.FULL) "完整" else "临时"
         }
 
         AccessLevel.READ_ONLY -> {
-            container = StatusTone.Warning.container(dark)
-            titleColor = colors.onSurface
-            subtitleColor = colors.onSurfaceVariantSummary
-            accent = StatusTone.Warning.accent(dark)
+            container = if (dynamic) colors.errorContainer else StatusTone.Warning.container(dark)
+            titleColor = if (dynamic) colors.onErrorContainer else colors.onSurface
+            subtitleColor = if (dynamic) colors.onErrorContainer else colors.onSurfaceVariantSummary
+            accent = if (dynamic) colors.error else StatusTone.Warning.accent(dark)
             title = "工作中[只读预览]"
+            badgeLabel = "只读"
         }
 
         null -> {
@@ -105,60 +104,67 @@ fun RootStatusCard(
             subtitleColor = colors.onSurfaceVariantSummary
             accent = colors.onSurfaceVariantSummary
             title = "检测中[模式]"
+            badgeLabel = null
         }
     }
 
+    val badgeBackground: Color
+    val badgeContent: Color
+    if (dynamic) {
+        badgeBackground = colors.tertiaryContainer
+        badgeContent = colors.onTertiaryContainer
+    } else {
+        badgeBackground = if (dark) Color(0xFF315D3E) else Color(0xFFB8E8C5)
+        badgeContent = if (dark) Color(0xFFB8E8C5) else Color(0xFF164A29)
+    }
+
+    val watermarkVector: ImageVector = watermark.toImageVector()
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (onManageDtbo != null) Modifier.clickable { onManageDtbo() } else Modifier,
-            ),
+        modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.defaultColors(color = container, contentColor = titleColor),
-        insideMargin = CardDefaults.InsideMargin,
+        onClick = onManageDtbo,
+        showIndication = onManageDtbo != null,
+        pressFeedbackType = PressFeedbackType.Tilt,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                // 4 行内容（title3+body2+footnote1+footnote1+间距）实需 ~125dp，
-                // 116dp 会裁掉最后一行「点击管理 DTBO 分区」→ 132dp。
-                .height(if (onManageDtbo != null) 132.dp else 96.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            // 水印是「圆环 + 图标」，贴右下整体外移，被卡片圆角裁掉一部分——KSU 同款。
+            // 与 KSU 一致：单枚 110dp 图标贴右下外移，被卡片圆角裁掉一部分。
             Box(
-                // requiredSize 才能突破父级 96dp 高度约束，否则圆环会被压成椭圆。
                 modifier = Modifier
-                    .requiredSize(160.dp)
-                    .align(Alignment.CenterEnd)
-                    .offset(x = 56.dp, y = 30.dp)
-                    .border(width = 13.dp, color = accent, shape = CircleShape),
-                contentAlignment = Alignment.Center,
+                    .fillMaxSize()
+                    .offset(27.dp, 31.dp),
+                contentAlignment = Alignment.BottomEnd,
             ) {
                 Icon(
-                    painter = rememberSymbolPainter(watermark),
+                    imageVector = watermarkVector,
                     contentDescription = null,
                     tint = accent,
-                    modifier = Modifier.size(84.dp),
+                    modifier = Modifier.size(110.dp),
                 )
             }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.CenterStart)
+                    .align(Alignment.TopStart)
                     .padding(end = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-                Text(
-                    text = title,
-                    style = MiuixTheme.textStyles.title3,
-                    color = titleColor,
-                )
-                Text(
-                    text = "软件版本 $appVersion",
-                    style = MiuixTheme.textStyles.body2,
-                    color = subtitleColor,
-                )
+                Text(text = title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = titleColor)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "软件版本 $appVersion",
+                        fontSize = 15.sp,
+                        color = subtitleColor,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (badgeLabel != null) {
+                        Spacer(Modifier.width(8.dp))
+                        StatusTag(label = badgeLabel, backgroundColor = badgeBackground, contentColor = badgeContent)
+                    }
+                }
                 if (updateStatus.isNotEmpty()) {
                     Text(
                         text = updateStatus,
@@ -173,7 +179,6 @@ fun RootStatusCard(
                         color = accent,
                     )
                 }
-                // 检测中是过渡态：中性底（语义 token）上加原生进度指示，避免空白卡观感。
                 if (accessLevel == null) {
                     InfiniteProgressIndicator(
                         modifier = Modifier.fillMaxWidth().padding(top = 2.dp),

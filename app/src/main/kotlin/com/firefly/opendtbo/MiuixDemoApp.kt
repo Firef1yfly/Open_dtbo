@@ -2,15 +2,20 @@ package com.firefly.opendtbo
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.captionBar
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,29 +31,29 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
@@ -71,20 +76,30 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.NavigationBar
-import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState
 import com.firefly.opendtbo.ui.bottombar.FloatingBottomBar
 import com.firefly.opendtbo.ui.bottombar.FloatingBottomBarItem
 import com.firefly.opendtbo.ui.component.AdaptiveDialog
+import com.firefly.opendtbo.ui.component.LocalRailCenterObstructionStart
+import com.firefly.opendtbo.ui.component.LocalRailStart
+import com.firefly.opendtbo.ui.component.LocalRailTitleAlpha
+import com.firefly.opendtbo.ui.component.MainPager
+import com.firefly.opendtbo.ui.component.NavTab
+import com.firefly.opendtbo.ui.component.rememberMainPagerState
+import com.firefly.opendtbo.ui.theme.glassPageHorizontalInsets
+import com.firefly.opendtbo.ui.theme.glassPageTopBarInsets
+import com.firefly.opendtbo.ui.theme.railContentStart
+import com.firefly.opendtbo.ui.theme.shouldShowSplitPane
 import com.firefly.opendtbo.ui.theme.LocalBlurEnabled
 import com.firefly.opendtbo.ui.theme.LocalDialogBackdrop
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -95,11 +110,12 @@ import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Back
 import top.yukonga.miuix.kmp.icon.symbol.Battery
-import top.yukonga.miuix.kmp.icon.symbol.Data
 import top.yukonga.miuix.kmp.icon.symbol.Home
+import top.yukonga.miuix.kmp.icon.symbol.HomeFill
 import top.yukonga.miuix.kmp.icon.symbol.Rocket
 import top.yukonga.miuix.kmp.icon.symbol.ScreenSize
 import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.icon.symbol.SettingsFill
 import top.yukonga.miuix.kmp.nav.core.NavController
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
@@ -112,12 +128,12 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 
-private enum class Page(val label: String, val icon: ImageVector) {
-    Device("设备信息", MiuixIcons.Symbol.Home.toImageVector()),
-    Screen("屏幕", MiuixIcons.Symbol.ScreenSize.toImageVector()),
-    LiveOc("临时屏幕超频", MiuixIcons.Symbol.Rocket.toImageVector()),
-    Battery("电池和充电", MiuixIcons.Symbol.Battery.toImageVector()),
-    Settings("设置", MiuixIcons.Symbol.Settings.toImageVector()),
+private enum class Page(val label: String, val icon: ImageVector, val filledIcon: ImageVector) {
+    Device("设备信息", MiuixIcons.Symbol.Home.toImageVector(), MiuixIcons.Symbol.HomeFill.toImageVector()),
+    Screen("屏幕", MiuixIcons.Symbol.ScreenSize.toImageVector(), MiuixIcons.Symbol.ScreenSize.toImageVector()),
+    LiveOc("临时屏幕超频", MiuixIcons.Symbol.Rocket.toImageVector(), MiuixIcons.Symbol.Rocket.toImageVector()),
+    Battery("电池和充电", MiuixIcons.Symbol.Battery.toImageVector(), MiuixIcons.Symbol.Battery.toImageVector()),
+    Settings("设置", MiuixIcons.Symbol.Settings.toImageVector(), MiuixIcons.Symbol.SettingsFill.toImageVector()),
 }
 
 /** 更新 APK 应用内下载流程状态；每个状态都记录所属的发布版本，防止跨版本误用。 */
@@ -308,7 +324,8 @@ private fun TopLevelDialogs(
 
 @Composable
 fun MiuixDemoApp() {
-    var currentPage by remember { mutableStateOf(Page.Device) }
+    val pagerState = rememberPagerState(initialPage = Page.Device.ordinal) { Page.entries.size }
+    val currentPage = Page.entries.getOrNull(pagerState.settledPage) ?: Page.Device
 
     val context = LocalContext.current
     // Seeded synchronously from SharedPreferences so the first frame already
@@ -355,6 +372,7 @@ fun MiuixDemoApp() {
     val updateApkDir = remember { File(context.filesDir, "update") }
     // 首页绿色卡片下的小字：检查更新结果（启动静默检查，卡片点击已改为进入 DTBO 分区管理）。
     var updateStatus by remember { mutableStateOf("") }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
     var lastCheckChannel by remember { mutableStateOf(updateChannel) }
     var manualCheckNonce by remember { mutableStateOf(0) }
 
@@ -373,26 +391,31 @@ fun MiuixDemoApp() {
     suspend fun doCheckUpdate(channel: AppSettings.UpdateChannel = updateChannel) {
         lastCheckChannel = channel
         updateStatus = "正在检查${channel.label}更新…"
-        UpdateChecker.check(channel).fold(
-            onSuccess = { info ->
-                if (info != null) {
-                    if (info.version != ignoredVersion) {
-                        updateInfo = info
-                        updateStatus = "发现新版本 ${info.version}"
-                        if (welcomeDone) showUpdateDialog = true
+        isCheckingUpdate = true
+        try {
+            UpdateChecker.check(channel).fold(
+                onSuccess = { info ->
+                    if (info != null) {
+                        if (info.version != ignoredVersion) {
+                            updateInfo = info
+                            updateStatus = "发现新版本 ${info.version}"
+                            if (welcomeDone) showUpdateDialog = true
+                        } else {
+                            updateStatus = "已忽略新版本 ${info.version}"
+                        }
                     } else {
-                        updateStatus = "已忽略新版本 ${info.version}"
+                        updateInfo = null
+                        updateStatus = "已是最新${channel.label}"
                     }
-                } else {
+                },
+                onFailure = {
                     updateInfo = null
-                    updateStatus = "已是最新${channel.label}"
-                }
-            },
-            onFailure = {
-                updateInfo = null
-                updateStatus = "检查更新失败"
-            },
-        )
+                    updateStatus = "检查更新失败"
+                },
+            )
+        } finally {
+            isCheckingUpdate = false
+        }
     }
 
     // 取消当前下载任务：取消 session（断开连接）并取消协程；UI 状态由调用方决定。
@@ -517,6 +540,21 @@ fun MiuixDemoApp() {
             if (ackVersion == version) AppSettings.clearReadonlyAckVersion(context)
         }
         welcomeChecked = true
+
+    }
+
+    // 与欢迎页完成时机一致：门控通过后仅在成功获取或已有缓存时标记已检测，
+    // 避免首次断网导致后续永久跳过云端预取。
+    LaunchedEffect(welcomeChecked, welcomeDone) {
+        if (!welcomeChecked || !welcomeDone) return@LaunchedEffect
+        if (!AppSettings.loadLiveOcSupportChecked(context)) {
+            val result = AppState.ensureLiveOcCatalog(context, force = true)
+            if (result.isSuccess || AppState.liveOcCatalogUpdatedAt != null) {
+                AppSettings.saveLiveOcSupportChecked(context)
+            }
+        } else {
+            AppState.restoreLiveOcCatalogCache(context)
+        }
     }
 
     // 启动时静默读取 dtbo 分区到运行内存：先采集设备信息（需要 panelToken 定位面板），
@@ -617,8 +655,7 @@ fun MiuixDemoApp() {
             ) {
                 entry<Route.Main> {
                     MainScreen(
-                         currentPage = currentPage,
-                         onPageChange = { currentPage = it },
+                         pagerState = pagerState,
                          onOpenDtbo = { navController.push(Route.Dtbo) },
                         onOpenUnpack = { navController.push(Route.DtboUnpack) },
                         onOpenPack = { navController.push(Route.DtboPack) },
@@ -668,6 +705,8 @@ fun MiuixDemoApp() {
                             showUpdateDialog = true
                         },
                         updateStatus = updateStatus,
+                        isCheckingUpdate = isCheckingUpdate,
+                        onRefreshUpdate = { manualCheckNonce++ },
                         onBatteryTabClick = {
                             if (!AppState.batteryWarningShown) {
                                 AppState.batteryWarningShown = true
@@ -811,8 +850,12 @@ fun MiuixDemoApp() {
             //   避免返回手势失效或一次返回被消费两次。
             MainTabBackHandler(
                 isAtMainRoot = backStack.size == 1,
-                isFirstTab = currentPage == Page.Device,
-                onResetToFirstTab = { currentPage = Page.Device },
+                isFirstTab = pagerState.currentPage == Page.Device.ordinal,
+                onResetToFirstTab = {
+                    scope.launch {
+                        pagerState.animateScrollToPage(Page.Device.ordinal)
+                    }
+                },
             )
             val ownedNavContent: @Composable () -> Unit = {
                 if (navBackOwner != null) {
@@ -945,8 +988,7 @@ private class BarStyle(
 /** The tab host: large title + bottom navigation + the four tab pages. */
 @Composable
 private fun MainScreen(
-    currentPage: Page,
-    onPageChange: (Page) -> Unit,
+    pagerState: androidx.compose.foundation.pager.PagerState,
     onOpenDtbo: () -> Unit,
     onOpenUnpack: () -> Unit,
     onOpenPack: () -> Unit,
@@ -971,42 +1013,85 @@ private fun MainScreen(
     ignoredVersion: String?,
     onUpdateClick: (UpdateChecker.UpdateInfo) -> Unit,
     updateStatus: String,
+    isCheckingUpdate: Boolean,
+    onRefreshUpdate: () -> Unit,
     onBatteryTabClick: () -> Unit,
     rootRecheckResult: String?,
     onRecheckRoot: () -> Unit,
 ) {
     val bar = rememberBarStyle(blurBars)
-    val scrollBehavior = key(currentPage) { MiuixScrollBehavior() }
+    val scrollBehavior = MiuixScrollBehavior()
+    val settlePage = Page.entries.getOrNull(pagerState.settledPage) ?: Page.Device
+    val useRail = shouldShowSplitPane() && !floatingBottomBar
+    val railState = if (useRail) rememberGlassNavigationRailState() else null
+    val mainPagerState = rememberMainPagerState(
+        pagerState = pagerState,
+        animatePageChanges = { railState?.let { !it.expanded } ?: !useRail },
+    )
+    val railTitleAlpha: () -> Float = remember(railState) { { railState?.progress ?: 1f } }
+    val railCenterObstructionStart: () -> androidx.compose.ui.unit.Dp = remember(railState) {
+        {
+            if (railState != null && !railState.expanded && railState.collapsedWidth > 0.dp) {
+                railState.collapsedStart
+            } else {
+                androidx.compose.ui.unit.Dp.Unspecified
+            }
+        }
+    }
+    val railStart: () -> androidx.compose.ui.unit.Dp = remember(railState) {
+        {
+            (GlassNavigationRailDefaults.Margin + GlassNavigationRailDefaults.ExpandedWidth) *
+                (railState?.progress ?: 0f)
+        }
+    }
+    val safeHorizontalInsets = glassPageHorizontalInsets()
 
+    CompositionLocalProvider(
+        LocalRailTitleAlpha provides railTitleAlpha,
+        LocalRailCenterObstructionStart provides railCenterObstructionStart,
+        LocalRailStart provides railStart,
+    ) {
     Scaffold(
         popupHost = {},
+        contentWindowInsets = safeHorizontalInsets,
         topBar = {
             if (glassEffect && blurBars && isRuntimeShaderSupported()) {
                 // KSU 同款玻璃顶栏：progressiveBlur 随滚动渐显，backdrop 采样页面内容。
                 GlassTopAppBar(
-                    title = if (currentPage == Page.Device) "Open DTBO" else currentPage.label,
-                    expandable = true,
+                    title = if (settlePage == Page.Device) "Open DTBO" else settlePage.label,
+                    expandable = !useRail,
                     progressiveBlur = true,
+                    titleAlpha = LocalRailTitleAlpha.current,
+                    centerObstructionStart = LocalRailCenterObstructionStart.current(),
+                    contentModifier = Modifier.glassPageTopBarInsets(LocalRailStart.current),
+                    defaultWindowInsetsPadding = false,
                     backdrop = bar.backdrop,
                     scrollBehavior = scrollBehavior,
                 )
             } else {
                 TopAppBar(
-                    title = if (currentPage == Page.Device) "Open DTBO" else currentPage.label,
-                    largeTitle = if (currentPage == Page.Device) "Open DTBO" else currentPage.label,
+                    title = if (settlePage == Page.Device) "Open DTBO" else settlePage.label,
+                    largeTitle = if (settlePage == Page.Device) "Open DTBO" else settlePage.label,
                     color = bar.color,
                     modifier = bar.blurModifier,
                     scrollBehavior = scrollBehavior,
                 )
             }
         },
-        bottomBar = {
-            if (floatingBottomBar) {
-                // 液态玻璃胶囊底栏（KSU Manager 同款）：悬浮胶囊 + 折射 + 拖拽换页。
-                // 玻璃效果受「液态玻璃」开关控制：关闭时 isBlurEnabled=false，
-                // FloatingBottomBar 内部回退为纯色胶囊（保留悬浮胶囊形态与拖拽）。
-                // RuntimeShader 不支持时同样自动回退纯色胶囊。
-                Box(modifier = Modifier.fillMaxWidth()) {
+    ) { innerPadding ->
+        MainPager(
+            tabs = Page.entries.map { NavTab(it.label, if (floatingBottomBar) it.filledIcon else it.icon) },
+            pagerState = pagerState,
+            mainState = mainPagerState,
+            blurBackdrop = bar.backdrop.takeIf { blurBars && isRuntimeShaderSupported() },
+            floatingBackdrop = bar.backdrop,
+            floatingBottomBar = floatingBottomBar,
+            useRail = useRail,
+            railState = railState,
+            batteryTabIndex = Page.Battery.ordinal,
+            onBatteryTabClick = onBatteryTabClick,
+            floatingBarContent = { activateTab ->
+                Box(Modifier.fillMaxWidth()) {
                     FloatingBottomBar(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -1016,25 +1101,21 @@ private fun MainScreen(
                                 bottom = WindowInsets.navigationBars.asPaddingValues()
                                     .calculateBottomPadding().let { if (it != 0.dp) 8.dp + it else 28.dp },
                             ),
-                        selectedIndex = currentPage.ordinal,
-                        onSelected = { index ->
-                            val page = Page.entries.getOrNull(index) ?: return@FloatingBottomBar
-                            onPageChange(page)
-                            if (page == Page.Battery) onBatteryTabClick()
-                        },
+                        selectedIndex = mainPagerState.selectedPage,
+                        onSelected = activateTab,
                         backdrop = bar.backdrop,
                         tabsCount = Page.entries.size,
                         isBlurEnabled = blurBars && glassEffect,
                         themeMode = themeMode,
-                    ) { activateTab ->
+                    ) { tabActivate ->
                         Page.entries.forEachIndexed { index, page ->
                             FloatingBottomBarItem(
-                                selected = currentPage == page,
-                                onClick = { activateTab(index) },
+                                selected = mainPagerState.selectedPage == index,
+                                onClick = { tabActivate(index) },
                                 modifier = Modifier.defaultMinSize(minWidth = 76.dp),
                             ) {
                                 Icon(
-                                    imageVector = page.icon,
+                                    imageVector = page.filledIcon,
                                     contentDescription = page.label,
                                 )
                                 Text(
@@ -1048,141 +1129,75 @@ private fun MainScreen(
                         }
                     }
                 }
+            },
+        ) { page, bottomBarPadding ->
+            val railStartPx = if (useRail) {
+                val railInsets = railContentStart { railState?.progress ?: 0f }
+                val density = LocalDensity.current
+                val direction = LocalLayoutDirection.current
+                if (direction == LayoutDirection.Rtl) {
+                    railInsets.getRight(density, direction)
+                } else {
+                    railInsets.getLeft(density, direction)
+                }
             } else {
-                // 原版通栏底栏：顶栏同款模糊 + NavigationBar。
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(bar.blurModifier)
-                        .background(bar.color),
-                ) {
-                    NavigationBar(color = Color.Transparent) {
-                        Page.entries.forEach { page ->
-                            NavigationBarItem(
-                                selected = currentPage == page,
-                                onClick = {
-                                    onPageChange(page)
-                                    if (page == Page.Battery) onBatteryTabClick()
-                                },
-                                icon = page.icon,
-                                label = page.label,
-                            )
-                        }
-                    }
-                }
+                0
             }
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .layerBackdrop(bar.backdrop)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .background(MiuixTheme.colorScheme.surface),
-        ) {
-            // 受限模式提示：仅临时超频模式允许使用临时屏幕超频，禁用分区/节点写入；
-            // 只读预览模式则全部禁用。提供「重新检测 Root」入口以恢复能力。
-            if (AppState.accessLevel != AccessLevel.FULL) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                        .padding(top = 8.dp)
-                        .align(Alignment.TopCenter),
-                ) {
-                    top.yukonga.miuix.kmp.basic.Card(
-                        colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(
-                            color = MiuixTheme.colorScheme.errorContainer,
-                            contentColor = MiuixTheme.colorScheme.onErrorContainer,
-                        ),
-                    ) {
-                        Column {
-                            Text(
-                                text = if (AppState.accessLevel == AccessLevel.TEMP_OC) {
-                                    "临时 Root 模式：仅可使用「临时屏幕超频」，分区修改与刷入已禁用"
-                                } else {
-                                    "只读预览模式：修改、刷入与备份操作已禁用"
-                                },
-                                style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp),
-                            )
-                            rootRecheckResult?.let { result ->
-                                Text(
-                                    text = result,
-                                    style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
-                                )
-                            }
-                            TextButton(
-                                text = "重新检测 Root",
-                                onClick = onRecheckRoot,
-                                modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 6.dp),
-                                colors = ButtonDefaults.textButtonColorsPrimary(),
-                            )
-                        }
-                    }
-                }
+            val pagePadding = if (railStartPx > 0) {
+                PaddingValues(
+                    start = with(LocalDensity.current) { railStartPx.toDp() },
+                    top = innerPadding.calculateTopPadding(),
+                    bottom = bottomBarPadding,
+                )
+            } else {
+                PaddingValues(
+                    top = innerPadding.calculateTopPadding(),
+                    bottom = bottomBarPadding,
+                )
             }
-            AnimatedContent(
-                targetState = currentPage,
-                transitionSpec = PageTransitions.spec { initial, target ->
-                    if (target.ordinal >= initial.ordinal) {
-                        PageTransitions.Kind.PagerForward
-                    } else {
-                        PageTransitions.Kind.PagerBackward
-                    }
-                },
-                // 切页动画期间只保留当前/目标页，避免多页同时驻留导致 Compose 重组与
-                // 模糊层录制开销翻倍；整幅滑动动画与弹簧参数保持不变。
-                contentKey = { it },
-                label = "tabTransition",
-            ) { targetPage ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MiuixTheme.colorScheme.surface),
-                ) {
-                    when (targetPage) {
-                        Page.Device -> DeviceInfoPage(
-                            innerPadding = innerPadding,
-                            isDark = isDark,
-                            updateInfo = updateInfo,
-                            ignoredVersion = ignoredVersion,
-                            onUpdateClick = onUpdateClick,
-                            updateStatus = updateStatus,
-                            onOpenDtbo = onOpenDtbo,
-                        )
-                        Page.Screen -> ScreenPage(
-                            innerPadding = innerPadding,
-                        )
-                        Page.Battery -> BatteryPage(innerPadding = innerPadding)
-                        Page.LiveOc -> LiveOcPage(
-                            innerPadding = innerPadding,
-                            selectedKoId = selectedKoId,
-                            onOpenKoSelector = onOpenLiveOcKoSelector,
-                        )
-                        Page.Settings -> SettingsPage(
-                            innerPadding = innerPadding,
-                            themeMode = themeMode,
-                            onThemeModeChange = onThemeModeChange,
-                            blurBars = blurBars,
-                            onBlurBarsChange = onBlurBarsChange,
-                            floatingBottomBar = floatingBottomBar,
-                            onFloatingBottomBarChange = onFloatingBottomBarChange,
-                            glassEffect = glassEffect,
-                            onGlassEffectChange = onGlassEffectChange,
-                            predictiveBackEnabled = predictiveBackEnabled,
-                            onPredictiveBackChange = onPredictiveBackChange,
-                            updateChannel = updateChannel,
-                            onUpdateChannelChange = onUpdateChannelChange,
-                            onShowAbout = onShowAbout,
-                        )
-                    }
-                }
+            when (Page.entries.getOrNull(page)) {
+                Page.Device -> DeviceInfoPage(
+                    innerPadding = pagePadding,
+                    isDark = isDark,
+                    updateInfo = updateInfo,
+                    ignoredVersion = ignoredVersion,
+                    onUpdateClick = onUpdateClick,
+                    updateStatus = updateStatus,
+                    onOpenDtbo = onOpenDtbo,
+                    scrollBehavior = scrollBehavior,
+                    isCheckingUpdate = isCheckingUpdate,
+                    onRefreshUpdate = onRefreshUpdate,
+                    rootRecheckResult = rootRecheckResult,
+                    onRecheckRoot = onRecheckRoot,
+                    onShowAbout = onShowAbout,
+                )
+                Page.Screen -> ScreenPage(innerPadding = pagePadding)
+                Page.Battery -> BatteryPage(innerPadding = pagePadding)
+                Page.LiveOc -> LiveOcPage(
+                    innerPadding = pagePadding,
+                    selectedKoId = selectedKoId,
+                    onOpenKoSelector = onOpenLiveOcKoSelector,
+                )
+                Page.Settings -> SettingsPage(
+                    innerPadding = pagePadding,
+                    themeMode = themeMode,
+                    onThemeModeChange = onThemeModeChange,
+                    blurBars = blurBars,
+                    onBlurBarsChange = onBlurBarsChange,
+                    floatingBottomBar = floatingBottomBar,
+                    onFloatingBottomBarChange = onFloatingBottomBarChange,
+                    glassEffect = glassEffect,
+                    onGlassEffectChange = onGlassEffectChange,
+                    predictiveBackEnabled = predictiveBackEnabled,
+                    onPredictiveBackChange = onPredictiveBackChange,
+                    updateChannel = updateChannel,
+                    onUpdateChannelChange = onUpdateChannelChange,
+                    onShowAbout = onShowAbout,
+                )
+                null -> Unit
             }
         }
+    }
     }
 }
 

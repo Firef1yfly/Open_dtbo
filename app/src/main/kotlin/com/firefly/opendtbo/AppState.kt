@@ -26,10 +26,25 @@ import com.firefly.opendtbo.device.PanelTuning
 import com.firefly.opendtbo.device.ScreenMetrics
 import com.firefly.opendtbo.device.ShutdownVoltageInfo
 import com.firefly.opendtbo.device.ScreenMetricsCollector
+import com.firefly.opendtbo.device.LiveOcCatalog
 import java.io.File
 
 /** App-wide singleton holding device info, collected once per app process. */
 object AppState {
+    /** 临时超频支持检测按欢迎流程完成时预取，页面进入只复用结果。 */
+    var liveOcCatalogChecked: Boolean by mutableStateOf(false)
+        private set
+    var liveOcCatalogLoading: Boolean by mutableStateOf(false)
+        private set
+    internal var liveOcMatch: LiveOcCatalog.Match? by mutableStateOf(null)
+    internal var liveOcCatalogUpdatedAt: String? by mutableStateOf(null)
+    internal var liveOcState: OcState by mutableStateOf(OcState.Loading)
+    internal var liveOcMessage: String by mutableStateOf("正在检查适配…")
+    internal var liveOcSelectedEntry: LiveOcCatalog.Entry? by mutableStateOf(null)
+    internal var liveOcCurrentHz: Float? by mutableStateOf(null)
+    internal var liveOcBusy: Boolean by mutableStateOf(false)
+    internal var liveOcRuntimeStatusChecked: Boolean by mutableStateOf(false)
+
     var deviceInfo: DeviceInfo? = null
         private set
 
@@ -117,6 +132,52 @@ object AppState {
         val fresh = withContext(Dispatchers.IO) { DeviceInfoCollector.collect(appVersion) }
         deviceInfo = fresh
         return fresh
+    }
+
+    /** 从本地缓存恢复适配结果，全程不访问网络。 */
+    suspend fun restoreLiveOcCatalogCache(context: Context): LiveOcCatalog.Match? {
+        val catalog = withContext(Dispatchers.IO) { LiveOcCatalog.loadCached(context.applicationContext.cacheDir) }
+        val info = ensureDeviceInfo(BuildConfig.VERSION_NAME)
+        liveOcCatalogUpdatedAt = catalog?.updatedAt
+        liveOcMatch = if (catalog != null) {
+            LiveOcCatalog.match(catalog, info.deviceCodename, info.kernelVersion)
+        } else {
+            LiveOcCatalog.Match(null, "暂无适配缓存，可在临时屏幕超频页面下拉检查更新")
+        }
+        liveOcCatalogChecked = true
+        return liveOcMatch
+    }
+
+    /** 首次欢迎检测或页面手动下拉时拉取云端清单并匹配设备。 */
+    suspend fun ensureLiveOcCatalog(context: Context, force: Boolean = false): Result<LiveOcCatalog.Match?> {
+        if (!force && liveOcCatalogChecked) return Result.success(liveOcMatch)
+        if (liveOcCatalogLoading) return Result.success(liveOcMatch)
+        liveOcCatalogLoading = true
+        return try {
+            val result = LiveOcCatalog.load(context.applicationContext.cacheDir).mapCatching { catalog ->
+                val info = ensureDeviceInfo(BuildConfig.VERSION_NAME)
+                liveOcCatalogUpdatedAt = catalog?.updatedAt
+                if (catalog == null) {
+                    LiveOcCatalog.Match(null, "无法获取适配清单，请检查网络")
+                } else {
+                    LiveOcCatalog.match(catalog, info.deviceCodename, info.kernelVersion)
+                }
+            }
+            result.fold(
+                onSuccess = { match ->
+                    liveOcMatch = match
+                    liveOcCatalogChecked = true
+                },
+                onFailure = { error ->
+                    liveOcMatch = LiveOcCatalog.Match(null, error.message ?: "无法检查适配")
+                    liveOcCatalogUpdatedAt = null
+                    liveOcCatalogChecked = true
+                },
+            )
+            result.map { liveOcMatch }
+        } finally {
+            liveOcCatalogLoading = false
+        }
     }
 
     suspend fun ensureScreenMetrics(context: Context): ScreenMetrics {

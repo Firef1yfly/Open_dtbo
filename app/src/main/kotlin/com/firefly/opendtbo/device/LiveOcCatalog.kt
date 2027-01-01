@@ -200,6 +200,13 @@ object LiveOcCatalog {
         null
     }
 
+    /** 只读取上一次成功缓存，不访问网络。 */
+    fun loadCached(cacheDir: File): Catalog? {
+        val cacheFile = File(File(cacheDir, CACHE_DIR), CATALOG_CACHE)
+        val raw = runCatching { if (cacheFile.isFile) cacheFile.readText() else null }.getOrNull()
+        return raw?.let { parseCatalog(it) }
+    }
+
     /** 拉取线上清单；失败时回退到上一次成功的本地缓存。 */
     suspend fun load(cacheDir: File): Result<Catalog?> = withContext(Dispatchers.IO) {
         val dir = File(cacheDir, CACHE_DIR)
