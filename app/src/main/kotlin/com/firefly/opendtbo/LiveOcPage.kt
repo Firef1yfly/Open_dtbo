@@ -31,11 +31,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import com.firefly.opendtbo.ui.component.GlassTextCard
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
+import com.firefly.opendtbo.ui.component.GlassPrimaryButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.PullToRefresh
@@ -512,25 +509,31 @@ fun LiveOcPage(
                     ) {
                         val deprecated = entry.status.equals("deprecated", ignoreCase = true)
                         if (deprecated && !active) {
-                            Text(
-                                text = "此版本已弃用，仅作对照/回退参考；在 App 运行时启用会导致显示异常，不可启用。",
-                                style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.error,
-                                modifier = Modifier.padding(bottom = 10.dp),
-                            )
+                            GlassTextCard(modifier = Modifier.padding(bottom = 10.dp)) {
+                                Text(
+                                    text = "此版本已弃用，仅作对照/回退参考；在 App 运行时启用会导致显示异常，不可启用。",
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.error,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                )
+                            }
                         }
                         if (!active) {
-                            Card(
-                                modifier = Modifier.padding(bottom = 10.dp),
-                                colors = CardDefaults.defaultColors(),
-                            ) {
+                            GlassTextCard(modifier = Modifier.padding(bottom = 10.dp)) {
                                 BasicComponent(
                                     title = "启用提示",
                                     summary = "启用会加载内核模块并重启显示服务，系统界面将短暂重启且需重启才完全生效；模块常驻直到卸载，恢复原厂需点「恢复原厂」卸载模块并重启。重启完成后请解锁并重新打开本应用、回到本页，以完成刷新率设置。",
                                 )
                             }
                         }
-                        Button(
+                        GlassPrimaryButton(
+                            text = when {
+                                busy -> "处理中…"
+                                active && entry.profile != null -> "恢复原厂（卸载模块并重启）"
+                                active -> "关闭临时超频"
+                                deprecated -> "此版本不可启用"
+                                else -> "启用临时超频"
+                            },
                             onClick = {
                                 when {
                                     active && entry.profile != null -> restoreFromProfile(entry)
@@ -540,18 +543,7 @@ fun LiveOcPage(
                             },
                             enabled = !busy && !readOnly && (active || !deprecated),
                             modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColorsPrimary(),
-                        ) {
-                            Text(
-                                text = when {
-                                    busy -> "处理中…"
-                                    active && entry.profile != null -> "恢复原厂（卸载模块并重启）"
-                                    active -> "关闭临时超频"
-                                    deprecated -> "此版本不可启用"
-                                    else -> "启用临时超频"
-                                }
-                            )
-                        }
+                        )
                         Spacer(Modifier.height(8.dp))
                         TextButton(
                             text = "选择 KO 版本",

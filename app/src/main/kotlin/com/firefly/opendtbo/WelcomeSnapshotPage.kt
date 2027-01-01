@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.firefly.opendtbo.device.BackupRecord
 import com.firefly.opendtbo.device.DtboBackupManager
+import com.firefly.opendtbo.ui.component.GlassPrimaryButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -219,7 +220,13 @@ fun WelcomeSnapshotPage(
         }
 
         // Primary action: save (if needed) then advance.
-        Button(
+        GlassPrimaryButton(
+            text = when {
+                loading -> "正在检查…"
+                saving -> "正在保存…"
+                official != null -> "进入应用"
+                else -> "立即保存快照"
+            },
             onClick = {
                 if (official == null) saveSnapshot() else onFinish()
             },
@@ -228,17 +235,7 @@ fun WelcomeSnapshotPage(
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp)
                 .padding(top = 8.dp),
-            colors = ButtonDefaults.buttonColorsPrimary(),
-        ) {
-            Text(
-                text = when {
-                    loading -> "正在检查…"
-                    saving -> "正在保存…"
-                    official != null -> "进入应用"
-                    else -> "立即保存快照"
-                }
-            )
-        }
+        )
         // Secondary action: skip, so a failed backup never blocks first launch.
         TextButton(
             text = "跳过",
