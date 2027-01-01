@@ -13,11 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircleOutline
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -62,10 +57,10 @@ fun RootStatusCard(
     val accent: Color
     val title: String
     val watermark = when (accessLevel) {
-        AccessLevel.FULL -> Icons.Rounded.CheckCircleOutline
-        AccessLevel.TEMP_OC -> Icons.Rounded.RocketLaunch
-        AccessLevel.READ_ONLY -> Icons.Rounded.ErrorOutline
-        null -> Icons.Rounded.Refresh
+        AccessLevel.FULL -> StatusCardIcons.CheckCircleOutline
+        AccessLevel.TEMP_OC -> StatusCardIcons.RocketLaunch
+        AccessLevel.READ_ONLY -> StatusCardIcons.ErrorOutline
+        null -> StatusCardIcons.Refresh
     }
 
     when (accessLevel) {

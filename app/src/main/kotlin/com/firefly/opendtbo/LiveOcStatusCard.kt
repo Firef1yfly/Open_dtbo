@@ -12,10 +12,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircleOutline
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -74,9 +70,9 @@ fun LiveOcStatusCard(
     val accent: Color
     val title: String
     val watermark = when (state) {
-        LiveOcSupportState.Supported -> Icons.Rounded.CheckCircleOutline
-        LiveOcSupportState.Unsupported -> Icons.Rounded.ErrorOutline
-        LiveOcSupportState.Checking -> Icons.Rounded.Refresh
+        LiveOcSupportState.Supported -> StatusCardIcons.CheckCircleOutline
+        LiveOcSupportState.Unsupported -> StatusCardIcons.ErrorOutline
+        LiveOcSupportState.Checking -> StatusCardIcons.Refresh
     }
 
     when (state) {
