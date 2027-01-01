@@ -38,9 +38,9 @@ import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.blur.drawBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import com.firefly.opendtbo.ui.component.GlassTextCard
-import top.yukonga.miuix.kmp.basic.Card
+import com.firefly.opendtbo.ui.component.LocalPageBackdrop
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -50,10 +50,17 @@ import top.yukonga.miuix.kmp.basic.VerticalScrollBar
 import top.yukonga.miuix.kmp.basic.rememberScrollBarAdapter
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Favorites
 import top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.glass.GlassCardDefaults
+import com.firefly.opendtbo.ui.theme.LocalBlurEnabled
+import com.firefly.opendtbo.ui.theme.LocalGlassEffectEnabled
 import com.firefly.opendtbo.effect.BgEffectBackground
 
 /**
@@ -120,6 +127,11 @@ fun AboutPage(
     }
     val density = LocalDensity.current
     val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+    // KSU 同款 GlassCard 是半透明填充、自身不采样 backdrop；
+    // 复用 LocalPageBackdrop 的条件判断，但卡片材质由 GlassCardDefaults.color() 决定。
+    val useGlassCard = LocalGlassEffectEnabled.current &&
+        LocalBlurEnabled.current &&
+        LocalPageBackdrop.current != null
 
     Scaffold(
         popupHost = {},
@@ -201,22 +213,33 @@ fun AboutPage(
             }
 
             item(key = "about_app") {
-                GlassTextCard(
+                AboutGlassCard(
+                    glass = useGlassCard,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     BasicComponent(
-                        title = "名称",
-                        summary = "Open DTBO",
-                    )
-                    BasicComponent(
                         title = "版本",
                         summary = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    )
+                    ArrowPreference(
+                        title = "支持开发",
+                        summary = "Open DTBO 将保持免费开源，向开发者捐赠以表示支持",
+                        startAction = {
+                            Icon(
+                                imageVector = MiuixIcons.Symbol.Favorites.toImageVector(),
+                                contentDescription = null,
+                                modifier = Modifier.padding(end = 6.dp),
+                                tint = MiuixTheme.colorScheme.onBackground,
+                            )
+                        },
+                        onClick = { uriHandler.openUri(AboutInfo.SUPPORT_URL) },
                     )
                 }
             }
 
             item(key = "about_author") {
-                GlassTextCard(
+                AboutGlassCard(
+                    glass = useGlassCard,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     ArrowPreference(
@@ -245,7 +268,8 @@ fun AboutPage(
             }
 
             item(key = "about_libraries") {
-                GlassTextCard(
+                AboutGlassCard(
+                    glass = useGlassCard,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     AboutInfo.libraries.forEach { (name, license, desc) ->
@@ -255,7 +279,8 @@ fun AboutPage(
             }
 
             item(key = "about_license") {
-                GlassTextCard(
+                AboutGlassCard(
+                    glass = useGlassCard,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     ArrowPreference(
@@ -281,6 +306,31 @@ fun AboutPage(
             )
         }
         }
+    }
+}
+
+/** 关于页卡片：与首页 GlassTextCard 一致，GlassCard 自身只绘制半透明玻璃填充。 */
+@Composable
+private fun AboutGlassCard(
+    glass: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    if (glass) {
+        GlassCard(
+            modifier = modifier,
+            cornerRadius = GlassCardDefaults.CornerRadius,
+            insideMargin = GlassCardDefaults.InsideMargin,
+            content = content,
+        )
+    } else {
+        top.yukonga.miuix.kmp.basic.Card(
+            modifier = modifier,
+            cornerRadius = GlassCardDefaults.CornerRadius,
+            insideMargin = GlassCardDefaults.InsideMargin,
+            colors = CardDefaults.defaultColors(),
+            content = content,
+        )
     }
 }
 

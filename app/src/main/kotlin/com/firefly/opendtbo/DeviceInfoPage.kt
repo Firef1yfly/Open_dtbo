@@ -474,6 +474,7 @@ object AboutInfo {
     const val GITHUB_USER = "Firef1yfly"
     const val GITHUB_URL = "https://github.com/Firef1yfly"
     const val REPO_URL = "https://github.com/Firef1yfly/Open_dtbo"
+    const val SUPPORT_URL = "https://afdian.com/a/Fireflyem"
 
     /** Open-source libraries this app is built on（版本对齐 gradle/libs.versions.toml）。 */
     val libraries: List<Triple<String, String, String>> = listOf(
