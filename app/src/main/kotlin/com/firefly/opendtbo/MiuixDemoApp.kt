@@ -41,7 +41,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -336,12 +335,16 @@ fun MiuixDemoApp() {
     var themeMode by remember { mutableStateOf(AppThemeMode.load(context)) }
     // ThemeController exposes colorSchemeMode as read-only, so a mode change
     // recreates the controller; MiuixTheme then recomposes with the new scheme.
-    // 与 KSU rememberMiuixThemeController 一致：显式把解析后的暗色态传给
-    // ThemeController(isDark)。此前只传 ColorSchemeMode 时 AVD 深色态下仍会
-    // 取到动态浅色/高饱和色板，导致上滑卡片进入模糊区后异常变色。
+    // 与 KSU rememberMiuixThemeController 同参：isDark + Spec2025 + TonalSpot
+    // （KSU 默认 miuixMonet=false、colorStyle=TonalSpot、colorSpec=SPEC_2025）。
     val resolvedDark = themeMode.resolveDark(isSystemInDarkTheme())
     val themeController = remember(themeMode, resolvedDark) {
-        ThemeController(colorSchemeMode = themeMode.colorSchemeMode, isDark = resolvedDark)
+        ThemeController(
+            colorSchemeMode = themeMode.colorSchemeMode,
+            isDark = resolvedDark,
+            colorSpec = top.yukonga.miuix.kmp.theme.ThemeColorSpec.Spec2025,
+            paletteStyle = top.yukonga.miuix.kmp.theme.ThemePaletteStyle.TonalSpot,
+        )
     }
 
     val scope = rememberCoroutineScope()
@@ -965,7 +968,7 @@ private fun MainTabBackHandler(
 
 /** Theme/translucent styling shared by the frosted top and bottom bars. */
 @Composable
-private fun rememberBarStyle(blurBars: Boolean, isDark: Boolean): BarStyle {
+private fun rememberBarStyle(blurBars: Boolean): BarStyle {
     // 对齐 KSU MainActivity：顶栏/通栏底栏采样 blurBackdrop，悬浮胶囊采样
     // floatingBackdrop，二者分离，避免同一个 LayerBackdrop 被多路径录制导致
     // 深色滚动时卡片被反复折射放大与变色。
@@ -977,7 +980,7 @@ private fun rememberBarStyle(blurBars: Boolean, isDark: Boolean): BarStyle {
     // DrawBackdropNode.update 失效并重建模糊管线，滚动/切页时造成明显掉帧。
     val blurRadiusPx = 24f * density.density
     val modifier = rememberBarBlurModifier(blurBars, blurBackdrop, blurRadiusPx)
-    val color = if (blurBars && !isDark) {
+    val color = if (blurBars) {
         MiuixTheme.colorScheme.surface.copy(alpha = 0.72f)
     } else {
         MiuixTheme.colorScheme.surface
@@ -1048,20 +1051,12 @@ private fun MainScreen(
     rootRecheckResult: String?,
     onRecheckRoot: () -> Unit,
 ) {
-    val bar = rememberBarStyle(blurBars, isDark)
+    val bar = rememberBarStyle(blurBars)
     val pageScrollBehaviors = Page.entries.map { page ->
         key(page) { MiuixScrollBehavior() }
     }
     val settlePage = Page.entries.getOrNull(pagerState.settledPage) ?: Page.Device
     val scrollBehavior = pageScrollBehaviors[settlePage.ordinal]
-    // 每个 tab 的顶栏滚动态由各自 ScrollBehavior 派生：切页不会残留上一页的
-    // isContentScrolled，解决 Codex 指出的「首页滚动后切其他 tab 状态卡住」。
-    val contentScrolled by remember(scrollBehavior) {
-        derivedStateOf {
-            val state = scrollBehavior.state
-            state.contentOffset > 0f || state.overscrollOffset < -1f
-        }
-    }
     val useRail = shouldShowSplitPane() && !floatingBottomBar
     val railState = if (useRail) rememberGlassNavigationRailState() else null
     val mainPagerState = rememberMainPagerState(
@@ -1101,12 +1096,13 @@ private fun MainScreen(
                     title = if (settlePage == Page.Device) "Open DTBO" else settlePage.label,
                     expandable = !useRail,
                     progressiveBlur = true,
-                    isContentScrolled = contentScrolled,
                     titleAlpha = LocalRailTitleAlpha.current,
                     centerObstructionStart = LocalRailCenterObstructionStart.current(),
                     contentModifier = Modifier.glassPageTopBarInsets(LocalRailStart.current),
                     defaultWindowInsetsPadding = false,
-                    backdrop = bar.blurBackdrop,
+                    // 悬浮底栏模式下 MainPager 录制的是 floatingBackdrop，顶栏须同源采样；
+                    // 通栏底栏模式下录制 blurBackdrop，与 KSU 双 backdrop 结构一致。
+                    backdrop = if (floatingBottomBar) bar.floatingBackdrop else bar.blurBackdrop,
                     scrollBehavior = scrollBehavior,
                 )
             } else {
@@ -1268,7 +1264,7 @@ private fun SubScreen(
     dialogBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
     content: @Composable (PaddingValues, ScrollBehavior) -> Unit,
 ) {
-    val bar = rememberBarStyle(blurBars, isSystemInDarkTheme())
+    val bar = rememberBarStyle(blurBars)
     val scrollBehavior = MiuixScrollBehavior()
     Scaffold(
         popupHost = {},
@@ -1317,7 +1313,12 @@ private fun SubScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MiuixTheme.colorScheme.surface),
+                .background(MiuixTheme.colorScheme.surface)
+                // KSU SettingsMiuix 同构：二级页内容挂唯一录制点供玻璃顶栏采样，
+                // 与根层 dialogBackdrop 分离，避免嵌套录制。
+                // 与非玻璃分支 bar.blurModifier 同源：只看 blurBars + RuntimeShader，
+                // 避免 blurBars=true、glass=false 时顶栏模糊无采样源。
+                .then(if (blurBars && isRuntimeShaderSupported()) Modifier.layerBackdrop(bar.blurBackdrop) else Modifier),
         ) {
             content(innerPadding, scrollBehavior)
         }

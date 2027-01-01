@@ -169,7 +169,10 @@ fun AboutPage(
         },
     ) { innerPadding ->
         // Register the scrolling content with the backdrop so the bar can blur it.
-        Box(modifier = Modifier.fillMaxSize()) {
+        // KSU AboutMiuix 同构：玻璃顶栏单独录制一层 backdrop，采样页面内容。
+        Box(modifier = Modifier.fillMaxSize().then(
+            if (barBlurBackdrop != null) Modifier.layerBackdrop(barBlurBackdrop) else Modifier,
+        )) {
         // Official Miuix flowing-light background: visible behind the header at the top,
         // fading out as the user scrolls so the cards read on a plain surface.
         BgEffectBackground(
