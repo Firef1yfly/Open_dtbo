@@ -32,7 +32,6 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -79,7 +78,6 @@ fun DtboPackPage(
         modifier = pageScrollModifier(scrollBehavior).fillMaxWidth(),
         contentPadding = innerPadding,
     ) {
-        item(key = "backup_title") { SmallTitle(text = "DTBO备份") }
         item(key = "backup_action") {
             GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 TextButton(
@@ -104,16 +102,15 @@ fun DtboPackPage(
         }
         status?.let { s ->
             item(key = "backup_status") {
-                Text(
-                    text = s,
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp),
-                )
+                GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Text(
+                        text = s,
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
             }
-        }
-        item(key = "backup_list_title") {
-            SmallTitle(text = "历史备份（${backups.size}）")
         }
         backups.forEach { record ->
             item(key = "backup_${record.id}") {
@@ -127,7 +124,6 @@ fun DtboPackPage(
             }
         }
 
-        item(key = "pack_title") { SmallTitle(text = "打包与刷入") }
         item(key = "pack_card") {
             GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 ArrowPreference(

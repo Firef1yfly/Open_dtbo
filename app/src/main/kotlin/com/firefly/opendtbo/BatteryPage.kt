@@ -33,7 +33,6 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -90,17 +89,19 @@ fun BatteryPage(
     ) {
         if (message != null) {
             item(key = "battery_message") {
-                Text(
-                    text = message!!,
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 4.dp),
-                )
+                // 说明文字收进卡片，避免裸露在页面底色上被顶栏/底栏玻璃采样带糊化。
+                GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Text(
+                        text = message!!,
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
             }
         }
 
         // ---- 活跃充电协议（实时状态） ----
-        item(key = "protocol_title") { SmallTitle(text = "活跃充电协议") }
         item(key = "protocol_card") {
             GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 val p = protocol
@@ -134,11 +135,9 @@ fun BatteryPage(
         }
 
         // ---- 实时状态（只读，展示用） ----
-        item(key = "realtime_title") { SmallTitle(text = "实时状态（只读）") }
         item(key = "realtime_card") { RealtimeStatusCard() }
 
         // ---- 关机电压（dtbo） ----
-        item(key = "shutdown_voltage_title") { SmallTitle(text = "关机电压（dtbo）") }
         item(key = "shutdown_voltage_card") {
             GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 if (shutdown != null && shutdown.found) {
@@ -177,7 +176,6 @@ fun BatteryPage(
         // ---- 温度保护（dtbo） ----
         val tempProps = chargeInfo?.byGroup(ChargeGroup.TEMPERATURE).orEmpty()
         if (tempProps.isNotEmpty()) {
-            item(key = "temp_title") { SmallTitle(text = "温度保护（dtbo）") }
             item(key = "temp_card") {
                 ChargePropCard(
                     props = tempProps,
@@ -211,7 +209,6 @@ fun BatteryPage(
         // ---- 协商功率声明值（dtbo，未验证，只读置灰） ----
         val powerProps = chargeInfo?.byGroup(ChargeGroup.POWER).orEmpty()
         if (powerProps.isNotEmpty()) {
-            item(key = "power_title") { SmallTitle(text = "协商功率声明值（dtbo）") }
             item(key = "power_card") {
                 ChargePropCard(
                     props = powerProps,
@@ -233,7 +230,6 @@ fun BatteryPage(
         // ---- 充电电流限制（dtbo，未验证，只读置灰） ----
         val currentProps = chargeInfo?.byGroup(ChargeGroup.CURRENT).orEmpty()
         if (currentProps.isNotEmpty()) {
-            item(key = "current_title") { SmallTitle(text = "充电电流限制（dtbo）") }
             item(key = "current_card") {
                 ChargePropCard(
                     props = currentProps,

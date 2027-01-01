@@ -37,7 +37,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -76,7 +75,6 @@ fun RefreshRatePage(
             contentPadding = innerPadding,
         ) {
             item(key = "rr_empty") {
-                SmallTitle(text = "刷新率")
                 GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Text(
                         text = AppState.dtboLoadState
@@ -155,9 +153,6 @@ private fun RefreshRateEditor(
                 )
             }
         }
-        item(key = "panel_title") {
-            SmallTitle(text = "面板")
-        }
         item(key = "panel_card") {
             GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 BasicComponent(title = "面板名称", summary = tuning.panelName)
@@ -169,9 +164,6 @@ private fun RefreshRateEditor(
         }
 
         if (hasDfps) {
-            item(key = "dfps_title") {
-                SmallTitle(text = "DFPS 档位")
-            }
             item(key = "dfps_card") {
                 GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     dfps.forEachIndexed { index, value ->
@@ -221,9 +213,6 @@ private fun RefreshRateEditor(
         }
 
         if (selectedTiming != null) {
-            item(key = "timing_title") {
-                SmallTitle(text = "时序子节点")
-            }
             item(key = "timing_card") {
                 GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     timings.forEach { t ->
@@ -248,9 +237,6 @@ private fun RefreshRateEditor(
             }
         }
 
-        item(key = "rate_title") {
-            SmallTitle(text = "最高刷新率")
-        }
         item(key = "rate_card") {
             GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 ArrowPreference(
@@ -262,9 +248,6 @@ private fun RefreshRateEditor(
             }
         }
 
-        item(key = "clock_title") {
-            SmallTitle(text = "面板频率")
-        }
         item(key = "clock_card") {
             GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 if (originalClockrate > 0 || clockrate > 0) {
@@ -290,14 +273,17 @@ private fun RefreshRateEditor(
         }
 
         item(key = "hint") {
-            Text(
-                text = "改动只保存在内存里。要刷写分区，请返回首页点击绿色状态卡（「点击管理 DTBO 分区」）进入分区管理，执行打包与刷入。" +
-                    "增删档位会改变设备树结构，与原厂面板参数不一致时可能黑屏。" +
-                    (if (!hasDfps) " 该面板不支持增删 DFPS 档位，只能改写帧率/时钟。" else ""),
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp),
-            )
+            // 说明文字收进卡片，避免裸露在页面底色上被顶栏/底栏玻璃采样带糊化。
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                Text(
+                    text = "改动只保存在内存里。要刷写分区，请返回首页点击绿色状态卡（「点击管理 DTBO 分区」）进入分区管理，执行打包与刷入。" +
+                        "增删档位会改变设备树结构，与原厂面板参数不一致时可能黑屏。" +
+                        (if (!hasDfps) " 该面板不支持增删 DFPS 档位，只能改写帧率/时钟。" else ""),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
         }
     }
 

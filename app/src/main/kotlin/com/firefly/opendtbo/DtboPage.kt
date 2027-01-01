@@ -17,7 +17,6 @@ import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -45,9 +44,6 @@ fun DtboPage(
             bottom = innerPadding.calculateBottomPadding(),
         ),
     ) {
-        item(key = "dump_title") {
-            SmallTitle(text = "分区")
-        }
         item(key = "dump_card") {
             GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 when {
@@ -80,9 +76,6 @@ fun DtboPage(
 
         if (table != null) {
             // 打包与解包信息均折叠到二级页，主页只留入口。
-            item(key = "pack_title") {
-                SmallTitle(text = "打包")
-            }
             item(key = "pack_card") {
                 GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     ArrowPreference(
@@ -93,9 +86,6 @@ fun DtboPage(
                 }
             }
 
-            item(key = "unpack_title") {
-                SmallTitle(text = "解包")
-            }
             item(key = "unpack_card") {
                 GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     ArrowPreference(

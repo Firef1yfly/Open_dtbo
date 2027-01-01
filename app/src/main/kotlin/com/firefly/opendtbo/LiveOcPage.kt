@@ -36,7 +36,6 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.PullToRefresh
@@ -456,9 +455,6 @@ fun LiveOcPage(
                 bottom = innerPadding.calculateBottomPadding(),
             ),
         ) {
-            item(key = "oc_title") {
-                SmallTitle(text = "临时屏幕超频")
-            }
             item(key = "oc_status_card") {
                 LiveOcStatusCard(
                     state = supportState,

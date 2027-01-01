@@ -31,7 +31,6 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -135,7 +134,6 @@ fun DtboPackMenuPage(
     ) {
         when (mode) {
             null -> {
-                item(key = "menu_title") { SmallTitle(text = "打包 dtbo 镜像") }
                 item(key = "menu_info") {
                     GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                         BasicComponent(title = "待写入的改动", summary = patch.describe())
@@ -186,7 +184,6 @@ fun DtboPackMenuPage(
             }
 
             "flash" -> {
-                item(key = "flash_title") { SmallTitle(text = "选择目标槽位") }
                 item(key = "flash_slots") {
                     GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                         ArrowPreference(
@@ -210,9 +207,6 @@ fun DtboPackMenuPage(
 
             else -> {
                 // pack / export 结果页。
-                item(key = "result_title") {
-                    SmallTitle(text = if (mode == "export") "导出结果" else "打包结果")
-                }
                 item(key = "result_card") {
                     GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                         BasicComponent(

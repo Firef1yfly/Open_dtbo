@@ -17,7 +17,6 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -42,9 +41,6 @@ fun LiveOcKoSelectorPage(
         modifier = pageScrollModifier(scrollBehavior).fillMaxWidth(),
         contentPadding = innerPadding,
     ) {
-        item(key = "ko_selector_title") {
-            SmallTitle(text = "选择 KO 版本")
-        }
         if (candidates.isEmpty()) {
             item(key = "ko_selector_empty") {
                 GlassTextCard(
@@ -80,12 +76,14 @@ fun LiveOcKoSelectorPage(
             }
         }
         item(key = "ko_selector_hint") {
-            Text(
-                text = "仅列出与当前设备代号相同的 KO 版本；需内核版本完全一致才可启用，否则显示不支持。启用仅临时加载，重启手机后失效。",
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            )
+            GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                Text(
+                    text = "仅列出与当前设备代号相同的 KO 版本；需内核版本完全一致才可启用，否则显示不支持。启用仅临时加载，重启手机后失效。",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
         }
     }
 }

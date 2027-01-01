@@ -39,7 +39,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
@@ -361,7 +360,6 @@ fun SettingsPage(
         contentPadding = innerPadding,
     ) {
         item {
-            SmallTitle(text = "外观")
             GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 if (useGlassDropdown) {
                     GlassDropdownPreference(
@@ -415,7 +413,6 @@ fun SettingsPage(
             }
         }
         item {
-            SmallTitle(text = "更新")
             GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 if (useGlassDropdown) {
                     GlassDropdownPreference(
@@ -445,7 +442,6 @@ fun SettingsPage(
             }
         }
         item {
-            SmallTitle(text = "其他")
             GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 ArrowPreference(
                     title = "关于",

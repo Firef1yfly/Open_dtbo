@@ -44,7 +44,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.VerticalScrollBar
@@ -199,7 +198,6 @@ fun AboutPage(
             }
 
             item(key = "about_app") {
-                SmallTitle(text = "应用")
                 GlassTextCard(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
@@ -215,7 +213,6 @@ fun AboutPage(
             }
 
             item(key = "about_author") {
-                SmallTitle(text = "作者")
                 GlassTextCard(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
@@ -245,7 +242,6 @@ fun AboutPage(
             }
 
             item(key = "about_libraries") {
-                SmallTitle(text = "开源库")
                 GlassTextCard(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
@@ -256,7 +252,6 @@ fun AboutPage(
             }
 
             item(key = "about_license") {
-                SmallTitle(text = "许可")
                 GlassTextCard(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {

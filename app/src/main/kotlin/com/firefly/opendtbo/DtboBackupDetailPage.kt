@@ -16,7 +16,6 @@ import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import com.firefly.opendtbo.device.BackupRecord
 
 /** 备份详情三级页：显示单个备份的名称、时间、改动项目、大小与文件路径。 */
@@ -26,9 +25,6 @@ fun DtboBackupDetailPage(innerPadding: PaddingValues, record: BackupRecord, scro
         modifier = pageScrollModifier(scrollBehavior).fillMaxWidth(),
         contentPadding = innerPadding,
     ) {
-        item(key = "detail_title") {
-            SmallTitle(text = "备份详情")
-        }
         item(key = "detail_card") {
             GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 BasicComponent(title = "名称", summary = record.name)
