@@ -41,6 +41,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -335,8 +336,12 @@ fun MiuixDemoApp() {
     var themeMode by remember { mutableStateOf(AppThemeMode.load(context)) }
     // ThemeController exposes colorSchemeMode as read-only, so a mode change
     // recreates the controller; MiuixTheme then recomposes with the new scheme.
-    val themeController = remember(themeMode) {
-        ThemeController(colorSchemeMode = themeMode.colorSchemeMode)
+    // 与 KSU rememberMiuixThemeController 一致：显式把解析后的暗色态传给
+    // ThemeController(isDark)。此前只传 ColorSchemeMode 时 AVD 深色态下仍会
+    // 取到动态浅色/高饱和色板，导致上滑卡片进入模糊区后异常变色。
+    val resolvedDark = themeMode.resolveDark(isSystemInDarkTheme())
+    val themeController = remember(themeMode, resolvedDark) {
+        ThemeController(colorSchemeMode = themeMode.colorSchemeMode, isDark = resolvedDark)
     }
 
     val scope = rememberCoroutineScope()
@@ -375,8 +380,6 @@ fun MiuixDemoApp() {
     // 首页绿色卡片下的小字：检查更新结果（启动静默检查，卡片点击已改为进入 DTBO 分区管理）。
     var updateStatus by remember { mutableStateOf("") }
     var isCheckingUpdate by remember { mutableStateOf(false) }
-    // 首页列表是否已滚入顶栏下：驱动 GlassTopAppBar 的 isContentScrolled 形态（KSU 同款）。
-    var homeContentScrolled by remember { mutableStateOf(false) }
     var lastCheckChannel by remember { mutableStateOf(updateChannel) }
     var manualCheckNonce by remember { mutableStateOf(0) }
 
@@ -624,7 +627,9 @@ fun MiuixDemoApp() {
         // 全局弹窗 backdrop：与顶/底栏同一个 LayerBackdrop（各页面内容已挂
         // layerBackdrop），弹窗玻璃采样同一内容源；模糊关闭时 GlassDialog
         // 回退为不透明弹窗。
-        val dialogBackdrop = rememberLayerBackdrop()
+        val dialogBackdrop = rememberLayerBackdrop(
+            backgroundColor = MiuixTheme.colorScheme.surface,
+        )
         val glassEnabled = glassEffect && blurBars && isRuntimeShaderSupported()
 
         // Predictive-back toggle: 开启时为 NavDisplay 提供独立子 dispatcher 驱动跟手预览；
@@ -715,8 +720,6 @@ fun MiuixDemoApp() {
                         updateStatus = updateStatus,
                         isCheckingUpdate = isCheckingUpdate,
                         onRefreshUpdate = { manualCheckNonce++ },
-                        onContentScrolledChange = { homeContentScrolled = it },
-                        homeContentScrolled = homeContentScrolled,
                         onBatteryTabClick = {
                             if (!AppState.batteryWarningShown) {
                                 AppState.batteryWarningShown = true
@@ -962,20 +965,24 @@ private fun MainTabBackHandler(
 
 /** Theme/translucent styling shared by the frosted top and bottom bars. */
 @Composable
-private fun rememberBarStyle(blurBars: Boolean): BarStyle {
-    val backdrop = rememberLayerBackdrop()
+private fun rememberBarStyle(blurBars: Boolean, isDark: Boolean): BarStyle {
+    // 对齐 KSU MainActivity：顶栏/通栏底栏采样 blurBackdrop，悬浮胶囊采样
+    // floatingBackdrop，二者分离，避免同一个 LayerBackdrop 被多路径录制导致
+    // 深色滚动时卡片被反复折射放大与变色。
+    val surfaceColor = MiuixTheme.colorScheme.surface
+    val blurBackdrop = rememberLayerBackdrop(backgroundColor = surfaceColor)
+    val floatingBackdrop = rememberLayerBackdrop(backgroundColor = surfaceColor)
     val density = LocalDensity.current
     // 缓存整个 BarStyle：drawBackdrop 的 effects lambda 每次重组新建会让
     // DrawBackdropNode.update 失效并重建模糊管线，滚动/切页时造成明显掉帧。
-    // 外观与模糊半径完全不变，只消除重复创建。
     val blurRadiusPx = 24f * density.density
-    val modifier = rememberBarBlurModifier(blurBars, backdrop, blurRadiusPx)
-    val color = if (blurBars) {
+    val modifier = rememberBarBlurModifier(blurBars, blurBackdrop, blurRadiusPx)
+    val color = if (blurBars && !isDark) {
         MiuixTheme.colorScheme.surface.copy(alpha = 0.72f)
     } else {
         MiuixTheme.colorScheme.surface
     }
-    return BarStyle(color, modifier, backdrop)
+    return BarStyle(color, modifier, blurBackdrop, floatingBackdrop)
 }
 
 /**
@@ -1003,7 +1010,8 @@ private fun rememberBarBlurModifier(
 private class BarStyle(
     val color: Color,
     val blurModifier: Modifier,
-    val backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
+    val blurBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
+    val floatingBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
 )
 
 /** The tab host: large title + bottom navigation + the four tab pages. */
@@ -1036,18 +1044,24 @@ private fun MainScreen(
     updateStatus: String,
     isCheckingUpdate: Boolean,
     onRefreshUpdate: () -> Unit,
-    onContentScrolledChange: (Boolean) -> Unit,
-    homeContentScrolled: Boolean,
     onBatteryTabClick: () -> Unit,
     rootRecheckResult: String?,
     onRecheckRoot: () -> Unit,
 ) {
-    val bar = rememberBarStyle(blurBars)
+    val bar = rememberBarStyle(blurBars, isDark)
     val pageScrollBehaviors = Page.entries.map { page ->
         key(page) { MiuixScrollBehavior() }
     }
     val settlePage = Page.entries.getOrNull(pagerState.settledPage) ?: Page.Device
     val scrollBehavior = pageScrollBehaviors[settlePage.ordinal]
+    // 每个 tab 的顶栏滚动态由各自 ScrollBehavior 派生：切页不会残留上一页的
+    // isContentScrolled，解决 Codex 指出的「首页滚动后切其他 tab 状态卡住」。
+    val contentScrolled by remember(scrollBehavior) {
+        derivedStateOf {
+            val state = scrollBehavior.state
+            state.contentOffset > 0f || state.overscrollOffset < -1f
+        }
+    }
     val useRail = shouldShowSplitPane() && !floatingBottomBar
     val railState = if (useRail) rememberGlassNavigationRailState() else null
     val mainPagerState = rememberMainPagerState(
@@ -1087,12 +1101,12 @@ private fun MainScreen(
                     title = if (settlePage == Page.Device) "Open DTBO" else settlePage.label,
                     expandable = !useRail,
                     progressiveBlur = true,
-                    isContentScrolled = settlePage == Page.Device && homeContentScrolled,
+                    isContentScrolled = contentScrolled,
                     titleAlpha = LocalRailTitleAlpha.current,
                     centerObstructionStart = LocalRailCenterObstructionStart.current(),
                     contentModifier = Modifier.glassPageTopBarInsets(LocalRailStart.current),
                     defaultWindowInsetsPadding = false,
-                    backdrop = bar.backdrop,
+                    backdrop = bar.blurBackdrop,
                     scrollBehavior = scrollBehavior,
                 )
             } else {
@@ -1111,8 +1125,8 @@ private fun MainScreen(
             tabs = Page.entries.map { NavTab(it.label, if (floatingBottomBar) it.filledIcon else it.icon) },
             pagerState = pagerState,
             mainState = mainPagerState,
-            blurBackdrop = bar.backdrop.takeIf { blurBars && isRuntimeShaderSupported() },
-            floatingBackdrop = bar.backdrop,
+            blurBackdrop = bar.blurBackdrop.takeIf { blurBars && isRuntimeShaderSupported() },
+            floatingBackdrop = bar.floatingBackdrop,
             floatingBottomBar = floatingBottomBar,
             floatingGlassEnabled = blurBars && glassEffect,
             barColor = bar.color,
@@ -1134,7 +1148,7 @@ private fun MainScreen(
                             ),
                         selectedIndex = mainPagerState.selectedPage,
                         onSelected = activateTab,
-                        backdrop = bar.backdrop,
+                        backdrop = bar.floatingBackdrop,
                         tabsCount = Page.entries.size,
                         isBlurEnabled = blurBars && glassEffect,
                         themeMode = themeMode,
@@ -1198,7 +1212,6 @@ private fun MainScreen(
                     onOpenDtbo = onOpenDtbo,
                     isCheckingUpdate = isCheckingUpdate,
                     onRefreshUpdate = onRefreshUpdate,
-                    onContentScrolledChange = onContentScrolledChange,
                     rootRecheckResult = rootRecheckResult,
                     onRecheckRoot = onRecheckRoot,
                     onShowAbout = onShowAbout,
@@ -1255,7 +1268,7 @@ private fun SubScreen(
     dialogBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
     content: @Composable (PaddingValues, ScrollBehavior) -> Unit,
 ) {
-    val bar = rememberBarStyle(blurBars)
+    val bar = rememberBarStyle(blurBars, isSystemInDarkTheme())
     val scrollBehavior = MiuixScrollBehavior()
     Scaffold(
         popupHost = {},
@@ -1273,7 +1286,7 @@ private fun SubScreen(
                     scrollBehavior = scrollBehavior,
                     contentModifier = Modifier.glassPageTopBarInsets(),
                     defaultWindowInsetsPadding = false,
-                    backdrop = bar.backdrop,
+                    backdrop = bar.blurBackdrop,
                     navigationIcon = {
                         GlassIconButton(onClick = onBack) {
                             Icon(

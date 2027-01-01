@@ -43,6 +43,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Notes
 import top.yukonga.miuix.kmp.icon.symbol.BookCourseSchedule
 import top.yukonga.miuix.kmp.icon.symbol.Favorites
 import top.yukonga.miuix.kmp.icon.symbol.Filter
@@ -73,7 +74,6 @@ fun DeviceInfoPage(
     scrollBehavior: ScrollBehavior? = null,
     isCheckingUpdate: Boolean = false,
     onRefreshUpdate: (() -> Unit)? = null,
-    onContentScrolledChange: ((Boolean) -> Unit)? = null,
     rootRecheckResult: String? = null,
     onRecheckRoot: (() -> Unit)? = null,
     onShowAbout: (() -> Unit)? = null,
@@ -81,12 +81,6 @@ fun DeviceInfoPage(
     var info by remember { mutableStateOf(AppState.deviceInfo) }
     var loading by remember { mutableStateOf(AppState.deviceInfo == null) }
     val listState = rememberLazyListState()
-    // KSU rememberTopBarOverlap 同款：列表可回滚/顶栏越界时顶栏切到「内容已滚入」形态。
-    val contentScrolled = scrollBehavior?.let { rememberTopBarOverlap(listState, it) } ?: false
-    androidx.compose.runtime.LaunchedEffect(contentScrolled) {
-        onContentScrolledChange?.invoke(contentScrolled)
-    }
-
     LaunchedEffect(Unit) {
         info = AppState.ensureDeviceInfo(BuildConfig.VERSION_NAME)
         loading = false
@@ -297,11 +291,33 @@ private fun SupportLinks(
     val context = androidx.compose.ui.platform.LocalContext.current
     Card(modifier = modifier) {
         ArrowPreference(
-            title = "支持项目",
-            summary = "在 GitHub 上反馈问题或贡献代码",
+            title = "支持开发",
+            summary = "Open DTBO 将保持免费开源，向开发者捐赠以表示支持",
             startAction = {
                 Icon(
                     imageVector = MiuixIcons.Symbol.Favorites.toImageVector(SymbolWeights.Medium),
+                    contentDescription = null,
+                    modifier = Modifier.padding(end = 6.dp),
+                    tint = MiuixTheme.colorScheme.onBackground,
+                )
+            },
+            onClick = {
+                runCatching {
+                    context.startActivity(
+                        android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://afdian.com/a/Fireflyem"),
+                        ),
+                    )
+                }
+            },
+        )
+        ArrowPreference(
+            title = "问题反馈",
+            summary = "在 GitHub 上反馈问题或贡献代码",
+            startAction = {
+                Icon(
+                    imageVector = MiuixIcons.Symbol.Notes.toImageVector(SymbolWeights.Medium),
                     contentDescription = null,
                     modifier = Modifier.padding(end = 6.dp),
                     tint = MiuixTheme.colorScheme.onBackground,

@@ -277,7 +277,10 @@ object AppState {
         val result = withContext(Dispatchers.IO) {
             DtboFlasher.flash(
                 image = image,
-                backupDir = File(appContext.filesDir, "dtbo_backup"),
+                backupDir = File(
+                    com.firefly.opendtbo.device.DtboBackupManager.externalRootDir(appContext),
+                    "flash_backups",
+                ).apply { mkdirs() },
                 slot = slot,
             )
         }
@@ -301,17 +304,14 @@ object AppState {
     }
 
     /**
-     * 把打包产物导出到 Downloads 目录，返回目标路径。
+     * 把打包产物导出到内部存储根目录 Open_dtbo，返回目标路径。
      */
     suspend fun exportPackedImage(context: Context): Result<String> {
         val packed = packedImage
             ?: return Result.failure(IllegalStateException("还没有打包产物"))
         return withContext(Dispatchers.IO) {
             try {
-                val dir = android.os.Environment.getExternalStoragePublicDirectory(
-                    android.os.Environment.DIRECTORY_DOWNLOADS,
-                )
-                dir.mkdirs()
+                val dir = com.firefly.opendtbo.device.DtboBackupManager.externalRootDir(context.applicationContext)
                 val out = File(dir, "dtbo_patched_${System.currentTimeMillis()}.img")
                 File(packed.output).copyTo(out, overwrite = true)
                 Result.success(out.absolutePath)

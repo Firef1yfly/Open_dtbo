@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.firefly.opendtbo.ui.theme.LocalBlurEnabled
@@ -38,7 +39,11 @@ fun GlassTextCard(
     colors: CardColors? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val glass = LocalGlassEffectEnabled.current &&
+    // 深色模式下 GlassCard 的半透明填充会放大顶栏/底栏 backdrop 的折射采样，
+    // 滚动时导致卡片边缘弯折与色彩漂移；KSU 首页/设置页深色态同样使用不透明 Card。
+    val dark = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.background.luminance() < 0.5f
+    val glass = !dark &&
+        LocalGlassEffectEnabled.current &&
         LocalBlurEnabled.current &&
         LocalPageBackdrop.current != null &&
         colors == null
