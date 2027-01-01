@@ -35,7 +35,6 @@ import com.firefly.opendtbo.ui.theme.LocalBlurEnabled
 import com.firefly.opendtbo.ui.theme.LocalDialogBackdrop
 import com.firefly.opendtbo.ui.theme.overScrollTopAppBar
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
@@ -289,7 +288,8 @@ private fun SupportLinks(
     modifier: Modifier = Modifier,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    Card(modifier = modifier) {
+    // 与首页上方两组信息卡统一玻璃材质，避免底部这组呈灰且不接入玻璃。
+    GlassTextCard(modifier = modifier) {
         ArrowPreference(
             title = "支持开发",
             summary = "Open DTBO 将保持免费开源，向开发者捐赠以表示支持",
