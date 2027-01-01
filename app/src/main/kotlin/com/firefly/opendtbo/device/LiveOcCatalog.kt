@@ -5,6 +5,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -18,10 +21,25 @@ import java.util.Locale
  * 不下载、不加载。所有匹配与校验逻辑与 Android 运行时解耦，便于单元测试。
  */
 object LiveOcCatalog {
+    /**
+     * 适配仓库文件源，按序尝试。raw 为主源；jsDelivr 为 CDN 镜像；
+     * api 为 GitHub Contents API（JSON + base64，出口策略与 raw 不同，
+     * 结构化响应也不易被中间设备返回伪造的 200 页面）。
+     */
+    val SOURCES: List<Pair<String, (String) -> String>> = listOf(
+        "raw" to { p -> "https://raw.githubusercontent.com/Firef1yfly/OpenDtbo-KO/main/$p" },
+        "jsdelivr" to { p -> "https://cdn.jsdelivr.net/gh/Firef1yfly/OpenDtbo-KO@main/$p" },
+        "api" to { p -> "https://api.github.com/repos/Firef1yfly/OpenDtbo-KO/contents/$p?ref=main" },
+    )
+
+    /** 主源常量（兼容保留）。 */
     const val CATALOG_URL =
         "https://raw.githubusercontent.com/Firef1yfly/OpenDtbo-KO/main/catalog.json"
     const val BASE_URL =
         "https://raw.githubusercontent.com/Firef1yfly/OpenDtbo-KO/main/"
+
+    /** 清单文件名。 */
+    const val CATALOG_FILE = "catalog.json"
 
     /** 本地缓存文件名：目录为 cacheDir/ko_catalog/。 */
     const val CACHE_DIR = "ko_catalog"
@@ -211,7 +229,8 @@ object LiveOcCatalog {
     suspend fun load(cacheDir: File): Result<Catalog?> = withContext(Dispatchers.IO) {
         val dir = File(cacheDir, CACHE_DIR)
         val cacheFile = File(dir, CATALOG_CACHE)
-        val raw = fetchText(CATALOG_URL, MAX_CATALOG_BYTES)
+        val (bytes, trace) = fetchFile(CATALOG_FILE, MAX_CATALOG_BYTES)
+        val raw = bytes?.toString(Charsets.UTF_8)
         if (raw != null) {
             val parsed = parseCatalog(raw)
             if (parsed != null) {
@@ -225,7 +244,12 @@ object LiveOcCatalog {
         val cached = runCatching { if (cacheFile.isFile) cacheFile.readText() else null }.getOrNull()
         val parsedCached = cached?.let { parseCatalog(it) }
         if (parsedCached != null) Result.success(parsedCached)
-        else Result.failure(IllegalStateException("无法获取或解析超频模块适配清单"))
+        else Result.failure(
+            IllegalStateException(
+                if (raw != null) "适配清单解析失败：内容格式无法识别"
+                else "无法获取适配清单：$trace，请检查网络/代理",
+            ),
+        )
     }
 
     /**
@@ -255,9 +279,8 @@ object LiveOcCatalog {
                 return@runCatching target
             }
 
-            val url = BASE_URL + path
-            val bytes = fetchBytes(url, MAX_KO_BYTES)
-                ?: throw IllegalStateException("下载模块失败，请检查网络")
+            val (bytes, trace) = fetchFile(path, MAX_KO_BYTES)
+            if (bytes == null) throw IllegalStateException("下载模块失败：$trace")
             val actualSha = sha256Hex(bytes)
             require(actualSha.equals(expectedSha, ignoreCase = true)) {
                 "模块 SHA-256 校验失败（期望 ${expectedSha.take(12)}…，实际 ${actualSha.take(12)}…）"
@@ -284,19 +307,29 @@ object LiveOcCatalog {
         }
     }
 
-    private fun fetchText(url: String, limit: Int): String? =
-        fetchBytes(url, limit)?.toString(Charsets.UTF_8)
+    /** 单源拉取结果：Ok 携带非空字节；Bad 携带可展示的短诊断。 */
+    internal sealed interface Fetch {
+        data class Ok(val bytes: ByteArray) : Fetch
+        data class Bad(val detail: String) : Fetch
+    }
 
-    internal fun fetchBytes(url: String, limit: Int): ByteArray? {
-        val connection = URL(url).openConnection() as HttpURLConnection
+    internal fun fetchWithOutcome(url: String, limit: Int): Fetch {
+        val connection = try {
+            URL(url).openConnection() as HttpURLConnection
+        } catch (e: Exception) {
+            return Fetch.Bad("连接异常 ${e.javaClass.simpleName}")
+        }
         return try {
             connection.apply {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
+                instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "OpenDtbo-LiveOC")
+                setRequestProperty("Accept", "application/json, */*")
             }
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
+            val code = connection.responseCode
+            if (code != HttpURLConnection.HTTP_OK) return Fetch.Bad("HTTP $code")
             connection.inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream()
                 val buf = ByteArray(8192)
@@ -305,15 +338,47 @@ object LiveOcCatalog {
                     val n = input.read(buf)
                     if (n < 0) break
                     total += n
-                    if (total > limit) return null
+                    if (total > limit) return Fetch.Bad("超过大小上限")
                     out.write(buf, 0, n)
                 }
-                out.toByteArray()
+                if (total == 0) return Fetch.Bad("HTTP 200 空响应")
+                Fetch.Ok(out.toByteArray())
             }
-        } catch (_: Exception) {
-            null
+        } catch (e: Exception) {
+            Fetch.Bad("读取异常 ${e.javaClass.simpleName}")
         } finally {
             connection.disconnect()
         }
+    }
+
+    /** 解析 GitHub Contents API 响应（JSON + base64）；非法返回 null。 */
+    internal fun decodeContentsBase64(body: ByteArray): ByteArray? = try {
+        val obj = json.parseToJsonElement(String(body, Charsets.UTF_8)).jsonObject
+        val prim = obj["content"]?.jsonPrimitive ?: return null
+        if (!prim.isString) return null
+        val content = prim.contentOrNull ?: return null
+        java.util.Base64.getMimeDecoder().decode(content.filterNot(Char::isWhitespace))
+    } catch (_: Exception) {
+        null
+    }
+
+    /** 跨源取一个仓库相对路径；成功返回 (字节, 源名)，全败返回 (null, 逐源诊断)。 */
+    internal fun fetchFile(relativePath: String, limit: Int): Pair<ByteArray?, String> {
+        val rel = relativePath.trim().trimStart('/')
+        val trace = ArrayList<String>(SOURCES.size)
+        var anyFetched = false
+        for ((label, mk) in SOURCES) {
+            when (val f = fetchWithOutcome(mk(rel), limit)) {
+                is Fetch.Bad -> trace += "$label:${f.detail}"
+                is Fetch.Ok -> {
+                    anyFetched = true
+                    val bytes = if (label == "api") decodeContentsBase64(f.bytes) else f.bytes
+                    if (bytes != null && bytes.isNotEmpty()) return bytes to label
+                    trace += "$label:内容不可用"
+                }
+            }
+        }
+        val kind = if (anyFetched) "内容无效" else "全部不可达"
+        return null to "$kind（${trace.joinToString("; ")}）"
     }
 }

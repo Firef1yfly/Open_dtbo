@@ -347,4 +347,35 @@ class LiveOcCatalogTest {
         )
         assertNull(info.copy(tag = null).apkUrl)
     }
+
+    @Test
+    fun decodeContentsBase64HandlesApiResponse() {
+        val payload = "line1\nline2\nbinary".toByteArray() +
+            byteArrayOf(0, 1, -1, 127) + "end".toByteArray()
+        val b64 = java.util.Base64.getMimeEncoder(60, byteArrayOf('\n'.code.toByte()))
+            .encodeToString(payload)
+        val apiJson = """{"name":"catalog.json","encoding":"base64","content":"${b64.replace("\n", "\\n")}"}"""
+            .toByteArray()
+        val decoded = LiveOcCatalog.decodeContentsBase64(apiJson)
+        assertNotNull(decoded)
+        assertTrue(decoded.contentEquals(payload))
+    }
+
+    @Test
+    fun decodeContentsBase64RejectsInvalidBodies() {
+        assertNull(LiveOcCatalog.decodeContentsBase64("not json".toByteArray()))
+        assertNull(LiveOcCatalog.decodeContentsBase64("""{"encoding":"base64"}""".toByteArray()))
+        assertNull(LiveOcCatalog.decodeContentsBase64("""{"content":123}""".toByteArray()))
+    }
+
+    @Test
+    fun fetchFileSourceUrlsAreWellFormed() {
+        val urls = LiveOcCatalog.SOURCES.map { (_, mk) -> mk("catalog.json") }
+        assertEquals(3, urls.size)
+        assertTrue(urls.all { it.startsWith("https://") })
+        assertTrue(urls.any { "raw.githubusercontent.com" in it })
+        assertTrue(urls.any { "cdn.jsdelivr.net/gh/Firef1yfly/OpenDtbo-KO@main/" in it })
+        assertTrue(urls.any { "api.github.com/repos/Firef1yfly/OpenDtbo-KO/contents/catalog.json?ref=main" in it })
+        assertFalse(urls.any { "statically" in it })
+    }
 }

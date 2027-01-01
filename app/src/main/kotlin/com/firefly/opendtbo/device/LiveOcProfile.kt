@@ -194,7 +194,7 @@ data class LiveOcProfile(
 
         /**
          * 下载并校验档位描述文件：先读本地缓存（校验通过才复用），否则从
-         * BASE_URL + path 拉取，校验通过后原子替换缓存文件。
+         * BASE_URLS 多源按序拉取（主源 + CDN 镜像 + Contents API），校验通过后原子替换缓存文件。
          */
         suspend fun download(cacheDir: File, ref: LiveOcCatalog.ProfileRef): Result<File> =
             withContext(Dispatchers.IO) {
@@ -204,9 +204,9 @@ data class LiveOcProfile(
                     if (cached != null && verifyProfileBytes(cached, ref.sha256, ref.size) == null) {
                         return@runCatching target
                     }
-                    val url = LiveOcCatalog.BASE_URL + ref.path.trim().trimStart('/')
-                    val bytes = LiveOcCatalog.fetchBytes(url, MAX_PROFILE_BYTES)
-                        ?: throw IllegalStateException("下载档位描述文件失败，请检查网络")
+                    val rel = ref.path.trim().trimStart('/')
+                    val (bytes, trace) = LiveOcCatalog.fetchFile(rel, MAX_PROFILE_BYTES)
+                    if (bytes == null) throw IllegalStateException("下载档位描述文件失败：$trace")
                     verifyProfileBytes(bytes, ref.sha256, ref.size)?.let {
                         throw IllegalStateException(it)
                     }
