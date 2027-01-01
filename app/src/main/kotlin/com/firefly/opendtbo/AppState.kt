@@ -192,7 +192,8 @@ object AppState {
      * 启动时静默读取 dtbo 分区：root 读取原始字节到运行内存，解析表项、面板参数、
      * 关机电压与 AVB 校验，全程不落盘。只读预览模式跳过官方备份的自动创建。
      */
-    suspend fun readDtbo(context: Context): Result<Unit> {
+    suspend fun readDtbo(context: Context, force: Boolean = false): Result<Unit> {
+        if (!force && dtboLoadDone) return Result.success(Unit)
         val appContext = context.applicationContext
         dtboLoadDone = false
         return withContext(Dispatchers.IO) {
@@ -281,7 +282,7 @@ object AppState {
             )
         }
         // 刷入成功后分区内容已变，重新读一遍让界面与实际一致。
-        if (result.isSuccess) readDtbo(context)
+        if (result.isSuccess) readDtbo(context, force = true)
         return result
     }
 

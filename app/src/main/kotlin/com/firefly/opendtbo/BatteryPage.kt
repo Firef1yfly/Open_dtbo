@@ -1,5 +1,6 @@
 package com.firefly.opendtbo
 
+import com.firefly.opendtbo.ui.theme.pageScrollModifier
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -61,7 +63,11 @@ private fun formatVoltage(valueMv: Long): String {
  * 不再让用户修改那些会被系统覆写或语义不明的底层节点。
  */
 @Composable
-fun BatteryPage(innerPadding: PaddingValues) {
+fun BatteryPage(
+    innerPadding: PaddingValues,
+    scrollBehavior: ScrollBehavior? = null,
+) {
+    val listModifier = pageScrollModifier(scrollBehavior)
     var protocol by remember { mutableStateOf(AppState.chargeProtocol) }
     var message by remember { mutableStateOf<String?>(null) }
     var editingShutdown by remember { mutableStateOf(false) }
@@ -79,7 +85,7 @@ fun BatteryPage(innerPadding: PaddingValues) {
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = listModifier.fillMaxWidth(),
         contentPadding = innerPadding,
     ) {
         if (message != null) {

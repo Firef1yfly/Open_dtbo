@@ -1,5 +1,11 @@
 package com.firefly.opendtbo
 
+import com.firefly.opendtbo.ui.theme.pageScrollModifier
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
+import com.firefly.opendtbo.ui.theme.overScrollTopAppBar
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -63,7 +69,13 @@ fun DtboPackMenuPage(
     innerPadding: PaddingValues,
     panelToken: String?,
     onBack: () -> Unit,
+    scrollBehavior: ScrollBehavior? = null,
 ) {
+    val dtboContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) {
+        if (!AppState.dtboLoadDone) AppState.readDtbo(dtboContext)
+    }
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val patch = AppState.panelPatch
@@ -117,7 +129,7 @@ fun DtboPackMenuPage(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = pageScrollModifier(scrollBehavior).fillMaxWidth(),
         contentPadding = innerPadding,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {

@@ -12,7 +12,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRestorer
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Density
@@ -116,9 +119,28 @@ internal fun shouldShowSplitPane(): Boolean {
 }
 
 /** 与 KSU TopAppBarScroll.kt 同构：把页面纵向越界量传给顶栏滚动状态。 */
-@Composable
 internal fun Modifier.overScrollTopAppBar(scrollBehavior: ScrollBehavior): Modifier {
-    val state = scrollBehavior.state
-    val onOffsetChanged: (Float) -> Unit = remember(state) { { state.overscrollOffset = it } }
+    val onOffsetChanged: (Float) -> Unit = { scrollBehavior.state.overscrollOffset = it }
     return overScrollVertical(onOffsetChanged = onOffsetChanged)
+}
+
+/** KSU 同构列表滚动修饰：焦点恢复、末端触感、顶栏越界联动与 nestedScroll。 */
+@Composable
+internal fun pageScrollModifier(scrollBehavior: ScrollBehavior?): Modifier {
+    val nested = if (scrollBehavior != null) {
+        Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
+    } else {
+        Modifier
+    }
+    return remember(scrollBehavior, nested) {
+        if (scrollBehavior == null) {
+            Modifier
+        } else {
+            Modifier
+                .focusRestorer()
+                .scrollEndHaptic()
+                .overScrollTopAppBar(scrollBehavior)
+                .then(nested)
+        }
+    }
 }

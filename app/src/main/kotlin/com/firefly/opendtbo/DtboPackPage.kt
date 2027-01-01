@@ -1,5 +1,11 @@
 package com.firefly.opendtbo
 
+import com.firefly.opendtbo.ui.theme.pageScrollModifier
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
+import com.firefly.opendtbo.ui.theme.overScrollTopAppBar
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -46,6 +52,7 @@ fun DtboPackPage(
     innerPadding: PaddingValues,
     onOpenMenu: () -> Unit,
     onOpenBackupDetail: (BackupRecord) -> Unit,
+    scrollBehavior: ScrollBehavior? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -69,7 +76,7 @@ fun DtboPackPage(
     LaunchedEffect(Unit) { refresh() }
 
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = pageScrollModifier(scrollBehavior).fillMaxWidth(),
         contentPadding = innerPadding,
     ) {
         item(key = "backup_title") { SmallTitle(text = "DTBO备份") }

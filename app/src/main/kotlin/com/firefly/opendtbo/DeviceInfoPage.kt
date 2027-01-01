@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.firefly.opendtbo.ui.component.GlassTextCard
 import com.firefly.opendtbo.ui.component.WarningCard
 import com.firefly.opendtbo.ui.component.WarningLevel
+import com.firefly.opendtbo.ui.theme.pageScrollModifier
 import com.firefly.opendtbo.ui.theme.LocalBlurEnabled
 import com.firefly.opendtbo.ui.theme.LocalDialogBackdrop
 import com.firefly.opendtbo.ui.theme.overScrollTopAppBar
@@ -343,11 +344,13 @@ fun SettingsPage(
     updateChannel: AppSettings.UpdateChannel,
     onUpdateChannelChange: (AppSettings.UpdateChannel) -> Unit,
     onShowAbout: () -> Unit,
+    scrollBehavior: ScrollBehavior? = null,
 ) {
+    val listModifier = pageScrollModifier(scrollBehavior)
     val dropdownBackdrop = LocalDialogBackdrop.current
     val useGlassDropdown = LocalBlurEnabled.current && isRuntimeShaderSupported() && dropdownBackdrop != null
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = listModifier.fillMaxWidth(),
         contentPadding = innerPadding,
     ) {
         item {

@@ -98,6 +98,8 @@ object DeviceInfoCollector {
         val proc = try {
             suProcessLauncher(command)
         } catch (e: IOException) {
+            // 仅默认 launcher 的 IOException 代表 su 二进制不可用；测试注入的 launcher 不缓存。
+            if (suProcessLauncher === defaultSuProcessLauncher) suUnavailable = true
             val result = SuResult(-1, "", System.currentTimeMillis() - start, SuResult.Outcome.IO_ERROR)
             logSu(command, result, e)
             return result
@@ -153,9 +155,12 @@ object DeviceInfoCollector {
     }
 
     /** 进程启动入口；默认走系统 su，单测可替换成假 su 脚本以验证超时与输出保留。 */
-    internal var suProcessLauncher: (String) -> Process = { command ->
+    private val defaultSuProcessLauncher: (String) -> Process = { command ->
+
         ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
     }
+
+    internal var suProcessLauncher: (String) -> Process = defaultSuProcessLauncher
 
     /** 记录命令、退出码、耗时与输出尾部；管理命令低频执行，逐条记录便于定位 insmod 真实报错。 */
     private fun logSu(command: String, result: SuResult, error: Exception?) {
@@ -197,7 +202,18 @@ object DeviceInfoCollector {
     /** 以 root 执行任意命令并返回退出码，供打包/刷入流程复用。 */
     fun suExitCode(vararg args: String): Int = suExit(*args)
 
-    fun isRootAvailable(): Boolean = su("id").contains("uid=0")
+    @Volatile
+    private var suUnavailable = false
+
+    /** su 二进制不存在或不可执行时短路后续探测，避免每次启动重复 fork 失败进程。 */
+    fun suShortCircuited(): Boolean = suUnavailable
+
+    /** 用户手动重检 Root 时清除不可用缓存，重新探测 su。 */
+    fun resetSuAvailability() {
+        suUnavailable = false
+    }
+
+    fun isRootAvailable(): Boolean = !suUnavailable && su("id").contains("uid=0")
 
     /**
      * Resolves the dtbo partition node of the current slot, e.g.

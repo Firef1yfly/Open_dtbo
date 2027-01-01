@@ -1,10 +1,17 @@
 package com.firefly.opendtbo
 
+import com.firefly.opendtbo.ui.theme.pageScrollModifier
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
+import com.firefly.opendtbo.ui.theme.overScrollTopAppBar
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -21,13 +28,18 @@ fun DtboPage(
     innerPadding: PaddingValues,
     onOpenUnpack: () -> Unit,
     onOpenPack: () -> Unit,
+    scrollBehavior: ScrollBehavior? = null,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) {
+        if (!AppState.dtboLoadDone) AppState.readDtbo(context)
+    }
     val dump = AppState.dtboDump
     val table = AppState.dtboTable
     val loading = !AppState.dtboLoadDone
 
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = pageScrollModifier(scrollBehavior).fillMaxWidth(),
         contentPadding = PaddingValues(
             top = innerPadding.calculateTopPadding(),
             bottom = innerPadding.calculateBottomPadding(),

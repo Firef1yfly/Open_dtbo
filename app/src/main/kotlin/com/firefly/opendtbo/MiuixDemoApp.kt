@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -77,6 +78,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -515,32 +517,33 @@ fun MiuixDemoApp() {
         }
     }
 
-    // 决定是否需要显示欢迎流程，并据此恢复访问级别（共用同一次 root 检测）：
-    // - 没有完成记录（首次安装 / 首次从无欢迎页版本升级）→ 弹欢迎页；
-    // - root 失效且本版本未确认降级 → 弹欢迎页（用户可选「仅预览」）；
-    // - 持久化 Root → 完整模式；临时 Root → 仅临时超频模式；无 Root → 只读预览。
-    // 后续版本升级因已有完成记录不再弹。
+    // 决定是否需要显示欢迎流程，并据此恢复访问级别：
+    // 常规启动复用上次确认的 accessLevel，不每次执行 su 探测；
+    // 仅首次安装、版本首次只读确认、或用户点「重新检测 Root」时才做真实 su 检测。
     LaunchedEffect(Unit) {
         val version = BuildConfig.VERSION_NAME
         val doneVersion = AppSettings.loadWelcomeVersion(context)
         val ackVersion = AppSettings.loadReadonlyAckVersion(context)
-        val capability = withContext(Dispatchers.IO) {
-            val rootOk = DeviceInfoCollector.isRootAvailable()
-            if (!rootOk) AccessLevel.READ_ONLY
-            else if (SelfCheckRunner.isPersistentRoot()) AccessLevel.FULL
-            else AccessLevel.TEMP_OC
-        }
-        val needWelcome = doneVersion.isBlank() || (capability == AccessLevel.READ_ONLY && ackVersion != version)
-        welcomeDone = !needWelcome
-        // 只读只在「确实无 root」时保持；root 恢复后清除标记并解除只读。
-        if (capability == AccessLevel.READ_ONLY && ackVersion == version) {
-            AppState.accessLevel = AccessLevel.READ_ONLY
-        } else {
+        val cachedLevel = runCatching {
+            AppSettings.loadLastAccessLevel(context)?.let(AccessLevel::valueOf)
+        }.getOrNull()
+        val needWelcome = doneVersion.isBlank() || (cachedLevel == AccessLevel.READ_ONLY && ackVersion != version)
+        if (needWelcome) {
+            val capability = withContext(Dispatchers.IO) {
+                val rootOk = DeviceInfoCollector.isRootAvailable()
+                if (!rootOk) AccessLevel.READ_ONLY
+                else if (SelfCheckRunner.isPersistentRoot()) AccessLevel.FULL
+                else AccessLevel.TEMP_OC
+            }
+            welcomeDone = false
             AppState.accessLevel = capability
+            AppSettings.saveLastAccessLevel(context, capability.name)
+        } else {
+            welcomeDone = true
+            AppState.accessLevel = cachedLevel ?: AccessLevel.READ_ONLY
             if (ackVersion == version) AppSettings.clearReadonlyAckVersion(context)
         }
         welcomeChecked = true
-
     }
 
     // 与欢迎页完成时机一致：门控通过后仅在成功获取或已有缓存时标记已检测，
@@ -557,11 +560,10 @@ fun MiuixDemoApp() {
         }
     }
 
-    // 启动时静默读取 dtbo 分区到运行内存：先采集设备信息（需要 panelToken 定位面板），
-    // 再读取分区、解析表项/面板参数/关机电压/AVB，全程不落盘、不弹窗。
+    // dtbo 分区读取与解析改为按需触发：首页只采集轻量设备信息，
+    // 进入屏幕/DTBO/临时超频等需要分区数据的页面时才加载，避免每次启动都做整块 IO。
     LaunchedEffect(Unit) {
         AppState.ensureDeviceInfo(BuildConfig.VERSION_NAME)
-        AppState.readDtbo(context)
     }
 
     // 启动时静默检查一次（失败不打扰用户）。忽略改为仅本次进程生效，
@@ -574,6 +576,7 @@ fun MiuixDemoApp() {
     // 只读模式下重新检测 Root：已授予则按实际能力恢复完整或临时超频模式。
     fun recheckRoot() {
         scope.launch {
+            DeviceInfoCollector.resetSuAvailability()
             val capability = withContext(Dispatchers.IO) {
                 val rootOk = DeviceInfoCollector.isRootAvailable()
                 if (!rootOk) AccessLevel.READ_ONLY
@@ -582,14 +585,17 @@ fun MiuixDemoApp() {
             }
             if (capability != AccessLevel.READ_ONLY) {
                 AppState.accessLevel = capability
+                AppSettings.saveLastAccessLevel(context, capability.name)
                 AppSettings.clearReadonlyAckVersion(context)
                 rootRecheckResult = if (capability == AccessLevel.FULL) {
                     "已检测到持久化 Root，读写功能已恢复"
                 } else {
                     "已检测到临时 Root，可使用临时屏幕超频"
                 }
-                AppState.readDtbo(context)
+                AppState.readDtbo(context, force = true)
             } else {
+                AppState.accessLevel = AccessLevel.READ_ONLY
+                AppSettings.saveLastAccessLevel(context, AccessLevel.READ_ONLY.name)
                 rootRecheckResult = "仍未获取到 Root 权限，请在 Root 管理器中授予后重试"
             }
         }
@@ -724,9 +730,10 @@ fun MiuixDemoApp() {
                         title = "DTBO 分区",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
-                    ) { padding ->
+                    ) { padding, scrollBehavior ->
                         DtboPage(
                             innerPadding = padding,
+                            scrollBehavior = scrollBehavior,
                             onOpenUnpack = { navController.push(Route.DtboUnpack) },
                             onOpenPack = { navController.push(Route.DtboPack) },
                         )
@@ -739,9 +746,10 @@ fun MiuixDemoApp() {
                         title = "选择 KO 版本",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
-                    ) { padding ->
+                    ) { padding, scrollBehavior ->
                         LiveOcKoSelectorPage(
                             innerPadding = padding,
+                            scrollBehavior = scrollBehavior,
                             match = liveOcMatch,
                             selectedId = selectedKoId,
                             onSelect = { entry ->
@@ -766,7 +774,7 @@ fun MiuixDemoApp() {
                         title = "dtbo 解包",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
-                    ) { padding -> DtboUnpackPage(innerPadding = padding) }
+                    ) { padding, scrollBehavior -> DtboUnpackPage(innerPadding = padding, scrollBehavior = scrollBehavior) }
                 }
                 entry<Route.DtboPack> {
                     SubScreen(
@@ -775,9 +783,10 @@ fun MiuixDemoApp() {
                         title = "DTBO分区管理",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
-                    ) { padding ->
+                    ) { padding, scrollBehavior ->
                         DtboPackPage(
                             innerPadding = padding,
+                            scrollBehavior = scrollBehavior,
                             onOpenMenu = { navController.push(Route.DtboPackMenu) },
                             onOpenBackupDetail = { record ->
                                 navController.push(Route.DtboBackupDetail(record))
@@ -792,9 +801,10 @@ fun MiuixDemoApp() {
                         title = "备份详情",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
-                    ) { padding ->
+                    ) { padding, scrollBehavior ->
                         DtboBackupDetailPage(
                             innerPadding = padding,
+                            scrollBehavior = scrollBehavior,
                             record = entry.record,
                         )
                     }
@@ -806,9 +816,10 @@ fun MiuixDemoApp() {
                         title = "打包 dtbo 镜像",
                         onBack = { navController.pop() },
                         blurBars = blurBars,
-                    ) { padding ->
+                    ) { padding, scrollBehavior ->
                         DtboPackMenuPage(
                             innerPadding = padding,
+                            scrollBehavior = scrollBehavior,
                             panelToken = AppState.deviceInfo?.panelToken,
                             onBack = { navController.pop() },
                         )
@@ -902,11 +913,16 @@ fun MiuixDemoApp() {
             exit = fadeOut(animationSpec = tween(360)) +
                 scaleOut(targetScale = 0.96f, animationSpec = tween(360)),
         ) {
+            CompositionLocalProvider(
+                LocalBlurEnabled provides glassEnabled,
+                LocalDialogBackdrop provides dialogBackdrop,
+            ) {
             Box(Modifier.fillMaxSize()) {
                 WelcomePage { level ->
                     val version = BuildConfig.VERSION_NAME
                     AppSettings.saveWelcomeVersion(context, version)
                     AppState.accessLevel = level
+                    AppSettings.saveLastAccessLevel(context, level.name)
                     if (level == AccessLevel.READ_ONLY) {
                         AppSettings.saveReadonlyAckVersion(context, version)
                     } else {
@@ -914,6 +930,7 @@ fun MiuixDemoApp() {
                     }
                     welcomeDone = true
                 }
+            }
             }
         }
     }
@@ -1020,8 +1037,11 @@ private fun MainScreen(
     onRecheckRoot: () -> Unit,
 ) {
     val bar = rememberBarStyle(blurBars)
-    val scrollBehavior = MiuixScrollBehavior()
+    val pageScrollBehaviors = Page.entries.map { page ->
+        key(page) { MiuixScrollBehavior() }
+    }
     val settlePage = Page.entries.getOrNull(pagerState.settledPage) ?: Page.Device
+    val scrollBehavior = pageScrollBehaviors[settlePage.ordinal]
     val useRail = shouldShowSplitPane() && !floatingBottomBar
     val railState = if (useRail) rememberGlassNavigationRailState() else null
     val mainPagerState = rememberMainPagerState(
@@ -1079,6 +1099,7 @@ private fun MainScreen(
             }
         },
     ) { innerPadding ->
+        key(floatingBottomBar) {
         MainPager(
             tabs = Page.entries.map { NavTab(it.label, if (floatingBottomBar) it.filledIcon else it.icon) },
             pagerState = pagerState,
@@ -1086,6 +1107,9 @@ private fun MainScreen(
             blurBackdrop = bar.backdrop.takeIf { blurBars && isRuntimeShaderSupported() },
             floatingBackdrop = bar.backdrop,
             floatingBottomBar = floatingBottomBar,
+            floatingGlassEnabled = blurBars && glassEffect,
+            barColor = bar.color,
+            barBlurModifier = bar.blurModifier,
             useRail = useRail,
             railState = railState,
             batteryTabIndex = Page.Battery.ordinal,
@@ -1158,25 +1182,32 @@ private fun MainScreen(
             when (Page.entries.getOrNull(page)) {
                 Page.Device -> DeviceInfoPage(
                     innerPadding = pagePadding,
+                    scrollBehavior = pageScrollBehaviors[Page.Device.ordinal],
                     isDark = isDark,
                     updateInfo = updateInfo,
                     ignoredVersion = ignoredVersion,
                     onUpdateClick = onUpdateClick,
                     updateStatus = updateStatus,
                     onOpenDtbo = onOpenDtbo,
-                    scrollBehavior = scrollBehavior,
                     isCheckingUpdate = isCheckingUpdate,
                     onRefreshUpdate = onRefreshUpdate,
                     rootRecheckResult = rootRecheckResult,
                     onRecheckRoot = onRecheckRoot,
                     onShowAbout = onShowAbout,
                 )
-                Page.Screen -> ScreenPage(innerPadding = pagePadding)
-                Page.Battery -> BatteryPage(innerPadding = pagePadding)
+                Page.Screen -> ScreenPage(
+                    innerPadding = pagePadding,
+                    scrollBehavior = pageScrollBehaviors[Page.Screen.ordinal],
+                )
+                Page.Battery -> BatteryPage(
+                    innerPadding = pagePadding,
+                    scrollBehavior = pageScrollBehaviors[Page.Battery.ordinal],
+                )
                 Page.LiveOc -> LiveOcPage(
                     innerPadding = pagePadding,
                     selectedKoId = selectedKoId,
                     onOpenKoSelector = onOpenLiveOcKoSelector,
+                    scrollBehavior = pageScrollBehaviors[Page.LiveOc.ordinal],
                 )
                 Page.Settings -> SettingsPage(
                     innerPadding = pagePadding,
@@ -1193,11 +1224,13 @@ private fun MainScreen(
                     updateChannel = updateChannel,
                     onUpdateChannelChange = onUpdateChannelChange,
                     onShowAbout = onShowAbout,
+                    scrollBehavior = pageScrollBehaviors[Page.Settings.ordinal],
                 )
                 null -> Unit
             }
         }
-    }
+        }
+        }
     }
 }
 
@@ -1212,17 +1245,26 @@ private fun SubScreen(
     blurBars: Boolean,
     glass: Boolean,
     dialogBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
-    content: @Composable (PaddingValues) -> Unit,
+    content: @Composable (PaddingValues, ScrollBehavior) -> Unit,
 ) {
     val bar = rememberBarStyle(blurBars)
+    val scrollBehavior = MiuixScrollBehavior()
     Scaffold(
         popupHost = {},
+        contentWindowInsets = WindowInsets.systemBars
+            .union(WindowInsets.captionBar)
+            .union(WindowInsets.displayCutout)
+            .only(WindowInsetsSides.Horizontal),
         topBar = {
             if (glass && isRuntimeShaderSupported()) {
                 // 玻璃二级顶栏 + 玻璃返回按钮（KSU 同款）。
                 GlassTopAppBar(
                     title = title,
+                    expandable = false,
                     progressiveBlur = true,
+                    scrollBehavior = scrollBehavior,
+                    contentModifier = Modifier.glassPageTopBarInsets(),
+                    defaultWindowInsetsPadding = false,
                     backdrop = bar.backdrop,
                     navigationIcon = {
                         GlassIconButton(onClick = onBack) {
@@ -1238,6 +1280,7 @@ private fun SubScreen(
                     title = title,
                     color = bar.color,
                     modifier = bar.blurModifier,
+                    scrollBehavior = scrollBehavior,
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(
@@ -1253,10 +1296,9 @@ private fun SubScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(bar.backdrop)
                 .background(MiuixTheme.colorScheme.surface),
         ) {
-            content(innerPadding)
+            content(innerPadding, scrollBehavior)
         }
     }
 }

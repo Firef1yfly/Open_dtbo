@@ -1,5 +1,11 @@
 package com.firefly.opendtbo
 
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
+import com.firefly.opendtbo.ui.theme.pageScrollModifier
+import com.firefly.opendtbo.ui.theme.overScrollTopAppBar
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -27,12 +33,13 @@ fun LiveOcKoSelectorPage(
     match: LiveOcCatalog.Match?,
     selectedId: String?,
     onSelect: (LiveOcCatalog.Entry) -> Unit,
+    scrollBehavior: ScrollBehavior? = null,
 ) {
     val candidates = match?.candidates.orEmpty()
     val currentId = selectedId ?: match?.entry?.id
 
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = pageScrollModifier(scrollBehavior).fillMaxWidth(),
         contentPadding = innerPadding,
     ) {
         item(key = "ko_selector_title") {

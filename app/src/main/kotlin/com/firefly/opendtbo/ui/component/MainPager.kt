@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
@@ -27,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
@@ -35,10 +37,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.NavigationBar
+import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassNavigationBar
-import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassNavigationRail
 import top.yukonga.miuix.kmp.glass.GlassNavigationRailState
@@ -122,6 +125,9 @@ fun MainPager(
     blurBackdrop: LayerBackdrop?,
     floatingBackdrop: LayerBackdrop,
     floatingBottomBar: Boolean,
+    floatingGlassEnabled: Boolean,
+    barColor: Color,
+    barBlurModifier: Modifier,
     useRail: Boolean,
     railState: GlassNavigationRailState?,
     batteryTabIndex: Int = -1,
@@ -136,36 +142,46 @@ fun MainPager(
         tabs.map { tab -> GlassNavigationItem(icon = tab.icon, label = tab.label) }
     }
     val pagerContent: @Composable (Dp) -> Unit = { bottomInnerPadding ->
-        HorizontalPager(
-            modifier = Modifier
-                .pagerGestureOverride(
-                    pagerState = pagerState,
-                    flingBehavior = fling,
-                    mode = pagerMode,
-                    enabled = true,
-                )
-                .then(
-                    if (floatingBottomBar && !useRail && isRuntimeShaderSupported()) {
-                        Modifier.layerBackdrop(floatingBackdrop)
-                    } else {
-                        Modifier
-                    },
-                ),
-            state = pagerState,
-            beyondViewportPageCount = 1,
-            overscrollEffect = null,
-            userScrollEnabled = true,
-            pageNestedScrollConnection = if (interceptPagerGestures) {
-                PagerGestureNestedScrollConnection
+        // 录制层只包页面内容，绝不包含底栏本身；否则底栏 drawBackdrop 会采样到自身而非页面，
+        // 表现为「底栏没有接入模糊」。这与 KSU MainActivity 的 pagerContent 结构一致。
+        Box(
+            modifier = if (!floatingBottomBar && blurBackdrop != null && isRuntimeShaderSupported()) {
+                Modifier.layerBackdrop(blurBackdrop)
             } else {
-                PagerDefaults.pageNestedScrollConnection(
-                    state = pagerState,
-                    orientation = Orientation.Horizontal,
-                )
+                Modifier
             },
-            flingBehavior = fling,
-        ) { page ->
-            Box(Modifier.fillMaxSize()) { content(page, bottomInnerPadding) }
+        ) {
+            HorizontalPager(
+                modifier = Modifier
+                    .pagerGestureOverride(
+                        pagerState = pagerState,
+                        flingBehavior = fling,
+                        mode = pagerMode,
+                        enabled = true,
+                    )
+                    .then(
+                        if (floatingBottomBar && !useRail && floatingGlassEnabled && isRuntimeShaderSupported()) {
+                            Modifier.layerBackdrop(floatingBackdrop)
+                        } else {
+                            Modifier
+                        },
+                    ),
+                state = pagerState,
+                beyondViewportPageCount = 1,
+                overscrollEffect = null,
+                userScrollEnabled = true,
+                pageNestedScrollConnection = if (interceptPagerGestures) {
+                    PagerGestureNestedScrollConnection
+                } else {
+                    PagerDefaults.pageNestedScrollConnection(
+                        state = pagerState,
+                        orientation = Orientation.Horizontal,
+                    )
+                },
+                flingBehavior = fling,
+            ) { page ->
+                Box(Modifier.fillMaxSize()) { content(page, bottomInnerPadding) }
+            }
         }
     }
     LaunchedEffect(pagerState.currentPage) { mainState.syncPage() }
@@ -173,17 +189,7 @@ fun MainPager(
     if (useRail && railState != null) {
         val navBarBottomPadding = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
         Box(Modifier.fillMaxSize()) {
-            Box(
-                Modifier.fillMaxSize().then(
-                    if (blurBackdrop != null && !floatingBottomBar) {
-                        Modifier.layerBackdrop(blurBackdrop)
-                    } else if (floatingBottomBar && isRuntimeShaderSupported()) {
-                        Modifier.layerBackdrop(floatingBackdrop)
-                    } else {
-                        Modifier
-                    },
-                ),
-            ) {
+            Box(Modifier.fillMaxSize()) {
                 pagerContent(navBarBottomPadding)
             }
             GlassNavigationRail(
@@ -199,21 +205,13 @@ fun MainPager(
         }
     } else {
         val guardedModifier = Modifier.pointerInput(Unit) { detectTapGestures { } }
-        val barHeight = GlassNavigationBarDefaults.Height
+        val barHeight = 64.dp
         val bottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         // 每个需要采样的 backdrop 恰好一个录制点：悬浮胶囊录制在 HorizontalPager，通栏玻璃录制在 Pager 外层。
-        Box(
-            Modifier.fillMaxSize().then(
-                if (!floatingBottomBar && blurBackdrop != null && isRuntimeShaderSupported()) {
-                    Modifier.layerBackdrop(blurBackdrop)
-                } else {
-                    Modifier
-                },
-            ),
-        ) {
+        Box(Modifier.fillMaxSize()) {
             pagerContent(
                 if (floatingBottomBar) {
-                    28.dp + barHeight + bottomPadding.coerceAtLeast(28.dp)
+                    28.dp + barHeight + maxOf(bottomPadding, 28.dp)
                 } else {
                     barHeight + bottomPadding
                 },
@@ -225,18 +223,28 @@ fun MainPager(
                         if (index == batteryTabIndex) onBatteryTabClick()
                     }
                 } else {
-                    GlassNavigationBar(
-                        items = navItems,
-                        selectedIndex = mainState.selectedPage,
-                        onSelect = { index ->
-                            mainState.animateToPage(index)
-                            if (index == batteryTabIndex) onBatteryTabClick()
-                        },
-                        backdrop = blurBackdrop.takeIf { isRuntimeShaderSupported() },
-                        modifier = guardedModifier
-                            .padding(horizontal = 24.dp)
-                            .widthIn(max = 400.dp),
-                    )
+                    // 关闭「悬浮底栏」时回退原版全宽贴底毛玻璃 NavigationBar，
+                    // 不是 GlassNavigationBar 的居中胶囊形态。
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(barBlurModifier)
+                            .background(barColor),
+                    ) {
+                        NavigationBar(color = Color.Transparent) {
+                            tabs.forEachIndexed { index, tab ->
+                                NavigationBarItem(
+                                    selected = mainState.selectedPage == index,
+                                    onClick = {
+                                        mainState.animateToPage(index)
+                                        if (index == batteryTabIndex) onBatteryTabClick()
+                                    },
+                                    icon = tab.icon,
+                                    label = tab.label,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

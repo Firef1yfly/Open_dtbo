@@ -1,5 +1,6 @@
 package com.firefly.opendtbo
 
+import com.firefly.opendtbo.ui.theme.pageScrollModifier
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Build
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,7 +61,9 @@ fun LiveOcPage(
     innerPadding: PaddingValues,
     selectedKoId: String? = null,
     onOpenKoSelector: (LiveOcCatalog.Match?) -> Unit = {},
+    scrollBehavior: ScrollBehavior? = null,
 ) {
+    val listModifier = pageScrollModifier(scrollBehavior)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var state by AppState::liveOcState
@@ -446,7 +450,7 @@ fun LiveOcPage(
         contentPadding = PaddingValues(top = innerPadding.calculateTopPadding()),
     ) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = listModifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 top = innerPadding.calculateTopPadding(),
                 bottom = innerPadding.calculateBottomPadding(),

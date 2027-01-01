@@ -68,6 +68,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.firefly.opendtbo.ui.component.AdaptiveDialog
+import com.firefly.opendtbo.ui.component.GlassPrimaryButton
 
 /** 欢迎流程结束后的访问级别。 */
 enum class AccessLevel {
@@ -167,15 +168,13 @@ private fun WelcomeIntro(onNext: () -> Unit) {
                 modifier = Modifier.padding(top = 20.dp),
             )
         }
-        Button(
+        GlassPrimaryButton(
+            text = "欢迎",
             onClick = onNext,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 24.dp, end = 24.dp, bottom = 56.dp),
-            colors = ButtonDefaults.buttonColorsPrimary(),
-        ) {
-            Text(text = "欢迎")
-        }
+        )
     }
 }
 
@@ -253,15 +252,13 @@ private fun WelcomeAgreement(
                 .padding(top = 6.dp),
         )
         // Third row: agree.
-        Button(
+        GlassPrimaryButton(
+            text = "我已阅读并同意",
             onClick = { showCodeDialog = true },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = 32.dp),
-            colors = ButtonDefaults.buttonColorsPrimary(),
-        ) {
-            Text(text = "我已阅读并同意")
-        }
+        )
     }
 
     // Document viewer: the disclaimer / agreement text is no longer shown inline;
@@ -477,22 +474,18 @@ private fun WelcomePlaceholder(
                 }
             }
         }
-        Button(
+        GlassPrimaryButton(
+            text = when {
+                result == null -> "正在检查…"
+                result?.hasError == true -> "存在错误，无法继续"
+                else -> "下一步"
+            },
             onClick = onNext,
             enabled = result?.hasError == false,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp, vertical = 32.dp),
-            colors = ButtonDefaults.buttonColorsPrimary(),
-        ) {
-            Text(
-                text = when {
-                    result == null -> "正在检查…"
-                    result?.hasError == true -> "存在错误，无法继续"
-                    else -> "下一步"
-                }
-            )
-        }
+        )
         // 临时 Root 允许进入「仅临时超频」模式；无 Root 时仅能只读预览。
         AnimatedVisibility(visible = result?.hasError == true) {
             Column(modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 16.dp)) {
@@ -504,13 +497,11 @@ private fun WelcomePlaceholder(
                     }
                 }
                 if (tempOcAvailable) {
-                    Button(
+                    GlassPrimaryButton(
+                        text = "仅使用临时屏幕超频",
                         onClick = onTempOc,
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                    ) {
-                        Text(text = "仅使用临时屏幕超频")
-                    }
+                    )
                     Spacer(Modifier.height(8.dp))
                 }
                 TextButton(

@@ -1,5 +1,10 @@
 package com.firefly.opendtbo
 
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import com.firefly.opendtbo.ui.theme.overScrollTopAppBar
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.focus.focusRestorer
+import com.firefly.opendtbo.ui.theme.pageScrollModifier
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -54,11 +60,19 @@ import com.firefly.opendtbo.device.PanelTuning
  * 返回首页点击绿色状态卡进入「DTBO 分区」后执行打包与刷入。
  */
 @Composable
-fun RefreshRatePage(innerPadding: PaddingValues) {
+fun RefreshRatePage(
+    innerPadding: PaddingValues,
+    scrollBehavior: ScrollBehavior? = null,
+) {
+    val listModifier = pageScrollModifier(scrollBehavior)
+    val dtboContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) {
+        if (!AppState.dtboLoadDone) AppState.readDtbo(dtboContext)
+    }
     val tuning = AppState.panelTuning
     if (tuning == null) {
         LazyColumn(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = listModifier.fillMaxWidth(),
             contentPadding = innerPadding,
         ) {
             item(key = "rr_empty") {
@@ -76,11 +90,15 @@ fun RefreshRatePage(innerPadding: PaddingValues) {
         }
         return
     }
-    RefreshRateEditor(innerPadding, tuning)
+    RefreshRateEditor(innerPadding, tuning, scrollBehavior)
 }
 
 @Composable
-private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) {
+private fun RefreshRateEditor(
+    innerPadding: PaddingValues,
+    tuning: PanelTuning,
+    scrollBehavior: ScrollBehavior?,
+) {
     val patch = AppState.panelPatch
     val hasDfps = tuning.hasDfpsProp || patch.dfps != null
     val dfps = patch.dfps ?: tuning.dfps
@@ -116,7 +134,7 @@ private fun RefreshRateEditor(innerPadding: PaddingValues, tuning: PanelTuning) 
     val rateRange = DtboEditor.RATE_MIN.toLong()..DtboEditor.RATE_MAX.toLong()
 
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = pageScrollModifier(scrollBehavior).fillMaxWidth(),
         contentPadding = innerPadding,
     ) {
         // 风险提示放在编辑区顶部：改动不会立即改变实时刷新率，

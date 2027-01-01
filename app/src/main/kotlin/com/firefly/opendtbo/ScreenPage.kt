@@ -12,11 +12,15 @@ import androidx.compose.ui.platform.LocalContext
  * 真正的编辑与刷写流程仍由 [RefreshRatePage] 承载。
  */
 @Composable
-fun ScreenPage(innerPadding: PaddingValues) {
+fun ScreenPage(
+    innerPadding: PaddingValues,
+    scrollBehavior: top.yukonga.miuix.kmp.basic.ScrollBehavior? = null,
+) {
     val context = LocalContext.current
     LaunchedEffect(Unit) {
+        AppState.readDtbo(context)
         AppState.ensureDeviceInfo(BuildConfig.VERSION_NAME)
         AppState.ensureScreenMetrics(context)
     }
-    RefreshRatePage(innerPadding = innerPadding)
+    RefreshRatePage(innerPadding = innerPadding, scrollBehavior = scrollBehavior)
 }

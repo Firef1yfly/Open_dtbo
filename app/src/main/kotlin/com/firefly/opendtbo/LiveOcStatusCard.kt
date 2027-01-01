@@ -1,23 +1,25 @@
 package com.firefly.opendtbo
 
-import androidx.compose.foundation.border
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
@@ -27,8 +29,9 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import com.firefly.opendtbo.device.LiveOcCatalog
 
 /** 等待提示在检测超过该时长后显示，避免短暂网络请求造成闪烁。 */
@@ -51,9 +54,9 @@ enum class LiveOcSupportState {
 }
 
 /**
- * 临时屏幕超频的状态卡，视觉与首页 Root 状态卡一致：
- * 浅绿 = 受支持、中性 = 检测中、浅红 = 不支持，右下角原生图标水印溢出卡片边缘。
- * [onClick] 非空时整卡可点击（Miuix 原生按压反馈），用于进入 KO 版本选择二级页。
+ * 临时屏幕超频的状态卡，与首页 [RootStatusCard] 同构、对齐 KernelSU HomeMiuix.StatusCard：
+ * 受支持 = 首页同款浅绿与绿色水印；不支持 = 首页同款浅红与红色水印；
+ * 检测中 = 中性底 + 原生进度指示。110dp 单枚图标水印溢出右下角，22sp 主标题 + 15sp 摘要。
  */
 @Composable
 fun LiveOcStatusCard(
@@ -64,10 +67,10 @@ fun LiveOcStatusCard(
 ) {
     val colors = MiuixTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
+    val dynamic = MiuixTheme.isDynamicColor
 
     val container: Color
     val titleColor: Color
-    val subtitleColor: Color
     val accent: Color
     val title: String
     val watermark = when (state) {
@@ -78,112 +81,95 @@ fun LiveOcStatusCard(
 
     when (state) {
         LiveOcSupportState.Supported -> {
-            container = StatusTone.Success.container(dark)
-            titleColor = colors.onSurface
-            subtitleColor = colors.onSurfaceVariantSummary
-            accent = StatusTone.Success.accent(dark)
+            container = when {
+                dynamic -> colors.secondaryContainerVariant
+                dark -> Color(0xFF1A3825)
+                else -> Color(0xFFDFFAE4)
+            }
+            titleColor = if (dynamic) colors.onSecondaryContainerVariant else colors.onSurfaceContainer
+            accent = if (dynamic) colors.primary.copy(alpha = 0.8f) else Color(0xFF36D167)
             title = "受支持"
         }
 
         LiveOcSupportState.Unsupported -> {
-            container = StatusTone.Warning.container(dark)
-            titleColor = colors.onSurface
-            subtitleColor = colors.onSurfaceVariantSummary
-            accent = StatusTone.Warning.accent(dark)
+            container = if (dynamic) {
+                colors.errorContainer
+            } else if (dark) {
+                Color(0xFF310808)
+            } else {
+                Color(0xFFF8E2E2)
+            }
+            titleColor = if (dynamic) colors.onErrorContainer else colors.onSurface
+            accent = if (dynamic) colors.error else Color(0xFFF72727)
             title = "不支持"
         }
 
         LiveOcSupportState.Checking -> {
             container = colors.surfaceVariant
             titleColor = colors.onSurfaceVariantSummary
-            subtitleColor = colors.onSurfaceVariantSummary
             accent = colors.onSurfaceVariantSummary
             title = "检测中…"
         }
     }
+    val subtitleColor = if (state == LiveOcSupportState.Checking) colors.onSurfaceVariantSummary else titleColor
+    val watermarkVector: ImageVector = watermark.toImageVector()
 
-    val cardColors = CardDefaults.defaultColors(color = container, contentColor = titleColor)
-    if (onClick != null) {
-        Card(
-            modifier = modifier.fillMaxWidth(),
-            colors = cardColors,
-            insideMargin = CardDefaults.InsideMargin,
-            onClick = onClick,
-        ) {
-            LiveOcStatusCardContent(title, summary, titleColor, subtitleColor, accent, watermark)
-            checkingProgress(state)
-        }
-        return
-    }
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = cardColors,
-        insideMargin = CardDefaults.InsideMargin,
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        LiveOcStatusCardContent(title, summary, titleColor, subtitleColor, accent, watermark)
-        checkingProgress(state)
-    }
-}
-
-/** 检测中是过渡态：中性底（语义 token）上加原生进度指示，避免空白卡观感。 */
-@Composable
-private fun checkingProgress(state: LiveOcSupportState) {
-    if (state == LiveOcSupportState.Checking) {
-        InfiniteProgressIndicator(
-            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-        )
-    }
-}
-
-@Composable
-private fun LiveOcStatusCardContent(
-    title: String,
-    summary: String,
-    titleColor: Color,
-    subtitleColor: Color,
-    accent: Color,
-    watermark: VariableSymbol,
-) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(96.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.defaultColors(color = container, contentColor = titleColor),
+            onClick = onClick,
+            showIndication = onClick != null,
+            pressFeedbackType = PressFeedbackType.Tilt,
         ) {
-            Box(
-                modifier = Modifier
-                    .requiredSize(160.dp)
-                    .align(Alignment.CenterEnd)
-                    .offset(x = 56.dp, y = 30.dp)
-                    .border(width = 13.dp, color = accent, shape = CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = rememberSymbolPainter(watermark),
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(84.dp),
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.CenterStart)
-                    .padding(end = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MiuixTheme.textStyles.title3,
-                    color = titleColor,
-                )
-                Text(
-                    text = summary,
-                    style = MiuixTheme.textStyles.body2,
-                    color = subtitleColor,
-                )
+            Box {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .offset(27.dp, 31.dp),
+                    contentAlignment = Alignment.BottomEnd,
+                ) {
+                    Icon(
+                        imageVector = watermarkVector,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(110.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp, 14.dp),
+                    contentAlignment = Alignment.TopStart,
+                ) {
+                    Column {
+                        Text(
+                            text = title,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = titleColor,
+                        )
+                        Spacer(Modifier.height(1.dp))
+                        Text(
+                            text = summary,
+                            fontSize = 15.sp,
+                            color = subtitleColor,
+                        )
+                        if (state == LiveOcSupportState.Checking) {
+                            InfiniteProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
+    }
 }
 
 /** 将当前页面状态映射为三色状态卡显示所需的数据。 */
