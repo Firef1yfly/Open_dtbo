@@ -373,10 +373,10 @@ class UpdateDownloadSession(
     companion object {
         /** 并发连接上限：GitHub CDN 单连接限速明显，提高并发以打满带宽，
          *  同时控制在服务端/移动网络可承受范围内（过多连接会触发 429 或超时）。 */
-        private const val MAX_THREADS = 32
+        private const val MAX_THREADS = 64
 
         /** 单段最小字节数：避免小文件被切成过多碎片，低于此大小退回单线程。 */
-        private const val MIN_SEGMENT = 512 * 1024
+        private const val MIN_SEGMENT = 256 * 1024
 
         /** 按文件大小自适应分段数：上限 [MAX_THREADS]，每段不少于 [MIN_SEGMENT]。 */
         internal fun threadCountFor(length: Long): Int =

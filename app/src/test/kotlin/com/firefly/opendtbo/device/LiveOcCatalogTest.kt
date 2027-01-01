@@ -322,14 +322,14 @@ class LiveOcCatalogTest {
 
     @Test
     fun adaptiveThreadCountRespectsLimits() {
-        assertEquals(0, UpdateDownloadSession.threadCountFor(256 * 1024L))
-        assertEquals(2, UpdateDownloadSession.threadCountFor(1024 * 1024L))
-        assertEquals(8, UpdateDownloadSession.threadCountFor(4 * 1024 * 1024L))
-        // 常见 33MB APK 达到 32 线程上限，每段约 1MB。
-        assertEquals(32, UpdateDownloadSession.threadCountFor(33 * 1024 * 1024L))
-        assertEquals(32, UpdateDownloadSession.threadCountFor(200 * 1024 * 1024L))
+        assertEquals(0, UpdateDownloadSession.threadCountFor(128 * 1024L))
+        assertEquals(4, UpdateDownloadSession.threadCountFor(1024 * 1024L))
+        assertEquals(16, UpdateDownloadSession.threadCountFor(4 * 1024 * 1024L))
+        // 常见 33MB APK 达到 64 线程上限，每段约 512KB。
+        assertEquals(64, UpdateDownloadSession.threadCountFor(33 * 1024 * 1024L))
+        assertEquals(64, UpdateDownloadSession.threadCountFor(200 * 1024 * 1024L))
         // 超长文件（Long）不因 toInt 截断而得到错误线程数。
-        assertEquals(32, UpdateDownloadSession.threadCountFor(Long.MAX_VALUE / 4))
+        assertEquals(64, UpdateDownloadSession.threadCountFor(Long.MAX_VALUE / 4))
     }
 
     @Test

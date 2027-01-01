@@ -211,7 +211,9 @@ fun MainPager(
         Box(Modifier.fillMaxSize()) {
             pagerContent(
                 if (floatingBottomBar) {
-                    28.dp + barHeight + maxOf(bottomPadding, 28.dp)
+                    // 胶囊 64dp + 顶部安全间隙 32dp（原 28dp 净增 4dp，让长说明/灰色小字
+                    // 停留在 lens 折射采样带之外，避免细字被玻璃糊化）+ 底部 inset。
+                    32.dp + barHeight + maxOf(bottomPadding, 28.dp)
                 } else {
                     barHeight + bottomPadding
                 },
