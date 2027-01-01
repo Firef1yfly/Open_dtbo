@@ -31,6 +31,7 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import com.firefly.opendtbo.ui.component.GlassTextCard
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -173,12 +174,20 @@ fun DtboPackMenuPage(
                 }
                 errorText?.let { err ->
                     item(key = "menu_error") {
-                        Text(
-                            text = err,
-                            style = MiuixTheme.textStyles.body2,
-                            color = MiuixTheme.colorScheme.error,
-                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp),
-                        )
+                        Card(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            colors = CardDefaults.defaultColors(
+                                color = MiuixTheme.colorScheme.errorContainer,
+                                contentColor = MiuixTheme.colorScheme.onErrorContainer,
+                            ),
+                        ) {
+                            Text(
+                                text = err,
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            )
+                        }
                     }
                 }
             }

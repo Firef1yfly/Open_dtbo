@@ -215,14 +215,9 @@ fun BatteryPage(
                     patch = chargePatch,
                     tablePatch = AppState.panelPatch.chargeTables,
                     dtboMissing = true,
+                    footnote = "这是与充电头协商的功率声明值（如 90W），用于系统显示档位。",
                     onEdit = { editingCharge = it },
                     onEditTable = { editingTable = it },
-                )
-                Text(
-                    text = "这是与充电头协商的功率声明值（如 90W），用于系统显示档位。",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 )
             }
         }
@@ -236,14 +231,9 @@ fun BatteryPage(
                     patch = chargePatch,
                     tablePatch = AppState.panelPatch.chargeTables,
                     dtboMissing = true,
+                    footnote = "分流电流数组（div_max_curr / div_single_curr）决定双电芯实际充电功率。",
                     onEdit = { editingCharge = it },
                     onEditTable = { editingTable = it },
-                )
-                Text(
-                    text = "分流电流数组（div_max_curr / div_single_curr）决定双电芯实际充电功率。",
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 )
             }
         }
@@ -369,6 +359,7 @@ private fun ChargePropCard(
     patch: Map<String, Long>,
     tablePatch: Map<String, List<Long>>,
     dtboMissing: Boolean,
+    footnote: String? = null,
     onEdit: (ChargeProp) -> Unit,
     onEditTable: (ChargeProp) -> Unit,
 ) {
@@ -386,6 +377,14 @@ private fun ChargePropCard(
                     onClick = { if (prop.isTable) onEditTable(prop) else onEdit(prop) },
                 )
             }
+        }
+        if (footnote != null) {
+            Text(
+                text = footnote,
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            )
         }
     }
 }
