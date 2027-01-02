@@ -173,10 +173,11 @@ internal fun LiveOcSupportState(
     state: OcState,
     match: LiveOcCatalog.Match?,
     selectedEntry: LiveOcCatalog.Entry? = null,
+    unsupportedSummary: String? = null,
 ): Pair<LiveOcSupportState, String> = when (state) {
     OcState.Loading -> LiveOcSupportState.Checking to "正在连接适配仓库，请耐心等待…"
     OcState.Ready, OcState.Active -> LiveOcSupportState.Supported to
         (selectedEntry?.name ?: match?.entry?.name ?: "当前设备已匹配适配模块")
     OcState.Unsupported, OcState.Error -> LiveOcSupportState.Unsupported to
-        (match?.reason ?: "当前设备暂无适配")
+        (unsupportedSummary?.takeIf { it.isNotBlank() } ?: match?.reason ?: "当前设备暂无适配")
 }

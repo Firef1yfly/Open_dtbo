@@ -19,11 +19,14 @@ import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -38,6 +41,8 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import com.firefly.opendtbo.device.DeviceInfoCollector
 import com.firefly.opendtbo.device.LiveOcCatalog
 import com.firefly.opendtbo.device.LiveOcController
@@ -69,6 +74,29 @@ fun LiveOcPage(
     var message by AppState::liveOcMessage
     var busy by AppState::liveOcBusy
     var currentHz by AppState::liveOcCurrentHz
+    // 两条实验性开关：默认关闭，持久化到 AppSettings。
+    var allowKernelMismatch by remember {
+        mutableStateOf(AppSettings.loadLiveOcAllowKernelMismatch(context))
+    }
+    var showExperimental by remember {
+        mutableStateOf(AppSettings.loadLiveOcShowExperimental(context))
+    }
+    var developerOptionsExpanded by remember { mutableStateOf(false) }
+
+    fun currentKernel(): String? = AppState.deviceInfo?.kernelVersion?.trim()
+
+    fun isKernelMismatch(entry: LiveOcCatalog.Entry): Boolean {
+        val current = currentKernel() ?: return false
+        return entry.kernelRelease.trim() != current
+    }
+
+    fun isKernelAllowed(entry: LiveOcCatalog.Entry): Boolean =
+        allowKernelMismatch || !isKernelMismatch(entry)
+
+    fun isEntryLoaded(entry: LiveOcCatalog.Entry): Boolean =
+        (state == OcState.Active && selectedEntry?.id == entry.id) ||
+            (AppState.accessLevel != AccessLevel.READ_ONLY &&
+                LiveOcController.isLoaded(entry.moduleName))
 
     /**
      * 清理残留状态：卸载已驻留模块、恢复残留设置。
@@ -173,6 +201,25 @@ fun LiveOcPage(
         state = OcState.Ready
     }
 
+    fun resolveChosen(m: LiveOcCatalog.Match): LiveOcCatalog.Entry? {
+        val visible = LiveOcCatalog.visibleCandidates(m, showExperimental)
+        if (selectedEntryId != null) {
+            visible.firstOrNull { it.id == selectedEntryId }?.let { return it }
+        }
+        // 已生效中的条目即使被实验性开关隐藏也保留选中，确保仍可关闭/恢复原厂。
+        if (state == OcState.Active) {
+            selectedEntry?.let { active ->
+                m.candidates.firstOrNull { it.id == active.id }
+            }?.let { return it }
+        }
+        return LiveOcCatalog.resolveSelection(
+            m,
+            selectedEntryId ?: selectedEntry?.id,
+            showExperimental,
+            allowKernelMismatch,
+        )
+    }
+
     fun applyCatalogMatch(m: LiveOcCatalog.Match?, refreshRuntimeStatus: Boolean) {
         match = m
         if (m == null) {
@@ -181,21 +228,38 @@ fun LiveOcPage(
             message = "暂无适配结果，可下拉检查云端更新"
             return
         }
-        val chosen = m.candidates.firstOrNull { it.id == selectedEntryId }
-            ?: m.candidates.firstOrNull { it.id == selectedEntry?.id }
-            ?: m.entry
-            ?: m.candidates.firstOrNull()
+        val chosen = resolveChosen(m)
         selectedEntry = chosen
-        if (m.entry == null) {
-            state = OcState.Unsupported
-            message = m.reason
-            AppState.liveOcRuntimeStatusChecked = true
-        } else if (refreshRuntimeStatus) {
-            refreshStatus(m.entry)
-            AppState.liveOcRuntimeStatusChecked = true
-        } else if (state == OcState.Loading) {
-            state = OcState.Ready
-            message = "已匹配适配，可以临时启用"
+        val visible = LiveOcCatalog.visibleCandidates(m, showExperimental)
+        when {
+            chosen == null -> {
+                state = OcState.Unsupported
+                message = when {
+                    m.entry != null && visible.none { it.id == m.entry.id } ->
+                        "当前内核的适配模块为实验性，开启上方「显示实验性模块」后可选择"
+                    m.candidates.isNotEmpty() && visible.isEmpty() ->
+                        "当前机型仅收录实验性模块，开启上方「显示实验性模块」后可选择"
+                    else -> m.reason
+                }
+                AppState.liveOcRuntimeStatusChecked = true
+            }
+            !isKernelAllowed(chosen) && !isEntryLoaded(chosen) -> {
+                state = OcState.Unsupported
+                message = "内核版本不匹配：需要 ${chosen.kernelRelease}，当前 ${currentKernel() ?: "未知"}；可在上方开启「允许加载与本机内核版本不同的模块（实验性）」"
+                AppState.liveOcRuntimeStatusChecked = true
+            }
+            else -> {
+                if (refreshRuntimeStatus) {
+                    refreshStatus(chosen)
+                    if (isKernelMismatch(chosen) && allowKernelMismatch) {
+                        message = "${message}\n注意：所选模块适配 ${chosen.kernelRelease}，与本机内核版本不同，可能导致未知问题。"
+                    }
+                    AppState.liveOcRuntimeStatusChecked = true
+                } else if (state == OcState.Loading) {
+                    state = OcState.Ready
+                    message = "已匹配适配，可以临时启用"
+                }
+            }
         }
     }
 
@@ -280,6 +344,11 @@ fun LiveOcPage(
     }
 
     fun enable(entry: LiveOcCatalog.Entry) {
+        if (!isKernelAllowed(entry) && !isEntryLoaded(entry)) {
+            state = OcState.Unsupported
+            message = "内核版本不匹配：需要 ${entry.kernelRelease}，当前 ${currentKernel() ?: "未知"}；已阻止加载，可在上方开启「允许加载与本机内核版本不同的模块（实验性）」"
+            return
+        }
         scope.launch {
             busy = true
             // 持久化标记启用进行中：开屏自愈链见到即跳过，避免启用窗口内熄屏/点亮
@@ -407,37 +476,35 @@ fun LiveOcPage(
         if (!AppState.liveOcCatalogChecked) {
             AppState.restoreLiveOcCatalogCache(context)
         }
-        applyCatalogMatch(
-            AppState.liveOcMatch,
-            refreshRuntimeStatus = !AppState.liveOcRuntimeStatusChecked,
-        )
     }
 
-    // 二级页选中版本后回传：按内核 release 精确匹配判定是否支持，而非按条目 ID。
-    // 同一内核可存在多个 KO 版本（如 v3.1 推荐 / v3.0 对照），不应因选中非默认条目而误报「不支持」。
-    LaunchedEffect(match, selectedEntryId) {
-        val m = match ?: return@LaunchedEffect
-        val chosen = m.candidates.firstOrNull { it.id == selectedEntryId } ?: m.entry
-        selectedEntry = chosen
-        val currentKernel = AppState.deviceInfo?.kernelVersion?.trim()
-        if (chosen != null && currentKernel != null &&
-            chosen.kernelRelease.trim() == currentKernel
-        ) {
-            if (selectedEntryId != null || !AppState.liveOcRuntimeStatusChecked) {
-                refreshStatus(chosen)
-                AppState.liveOcRuntimeStatusChecked = true
-            }
-        } else if (chosen != null) {
-            state = OcState.Unsupported
-            message = "内核版本不匹配：需要 ${chosen.kernelRelease}，当前 $currentKernel"
-        }
+    // 适配清单、选中版本或两条实验性开关变化后，重新解析选中条目并判定是否可启用。
+    // 同一内核可存在多个 KO 版本（如 v3.1 推荐 / v3.0 对照），不会因选中非默认条目而误报「不支持」。
+    LaunchedEffect(match, selectedEntryId, allowKernelMismatch, showExperimental) {
+        if (match == null && !AppState.liveOcCatalogChecked) return@LaunchedEffect
+        applyCatalogMatch(match, refreshRuntimeStatus = true)
     }
 
     val entry = selectedEntry
-    val active = state == OcState.Active && entry?.id == match?.entry?.id
+    val active = state == OcState.Active && entry != null
     val kernelRelease = AppState.deviceInfo?.kernelVersion
     val readOnly = AppState.accessLevel == AccessLevel.READ_ONLY
-    val (supportState, supportSummary) = LiveOcSupportState(state, match, entry)
+    val kernelMismatch = entry != null && isKernelMismatch(entry)
+    val kernelAllowed = entry != null && isKernelAllowed(entry)
+    val (rawSupportState, rawSupportSummary) = LiveOcSupportState(
+        state,
+        match,
+        entry,
+        unsupportedSummary = if (state == OcState.Unsupported) message else null,
+    )
+    val supportState = rawSupportState
+    val supportSummary = if (kernelMismatch && kernelAllowed &&
+        rawSupportState == LiveOcSupportState.Supported
+    ) {
+        "$rawSupportSummary（内核版本不同，实验性放行）"
+    } else {
+        rawSupportSummary
+    }
 
     PullToRefresh(
         isRefreshing = AppState.liveOcCatalogLoading,
@@ -500,6 +567,39 @@ fun LiveOcPage(
                 }
             }
 
+            item(key = "oc_experimental_switches") {
+                GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    ArrowPreference(
+                        title = "开发者选项",
+                        summary = "实验性功能开关，仅在必要时启用",
+                        modifier = Modifier.semantics {
+                            stateDescription = if (developerOptionsExpanded) "已展开" else "已收起"
+                        },
+                        onClick = { developerOptionsExpanded = !developerOptionsExpanded },
+                    )
+                    if (developerOptionsExpanded) {
+                        SwitchPreference(
+                            title = "允许加载与本机内核版本不同的模块（实验性）",
+                            summary = "可能导致未知问题，仅在必要时启用",
+                            checked = allowKernelMismatch,
+                            onCheckedChange = { enabled ->
+                                allowKernelMismatch = enabled
+                                AppSettings.saveLiveOcAllowKernelMismatch(context, enabled)
+                            },
+                        )
+                        SwitchPreference(
+                            title = "显示实验性模块",
+                            summary = "开启后在选择菜单显示当前机型的实验性模块，仅在必要时启用",
+                            checked = showExperimental,
+                            onCheckedChange = { enabled ->
+                                showExperimental = enabled
+                                AppSettings.saveLiveOcShowExperimental(context, enabled)
+                            },
+                        )
+                    }
+                }
+            }
+
             if (entry != null) {
                 item(key = "oc_actions") {
                     Column(
@@ -532,6 +632,7 @@ fun LiveOcPage(
                                 active && entry.profile != null -> "恢复原厂（卸载模块并重启）"
                                 active -> "关闭临时超频"
                                 deprecated -> "此版本不可启用"
+                                !kernelAllowed -> "内核版本不匹配，不可启用"
                                 else -> "启用临时超频"
                             },
                             onClick = {
@@ -541,7 +642,7 @@ fun LiveOcPage(
                                     else -> enable(entry)
                                 }
                             },
-                            enabled = !busy && !readOnly && (active || !deprecated),
+                            enabled = !busy && !readOnly && (active || (!deprecated && kernelAllowed)),
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(8.dp))
@@ -574,7 +675,11 @@ fun LiveOcPage(
                         }
                         BasicComponent(
                             title = "原因",
-                            summary = match?.reason ?: message,
+                            summary = if (state == OcState.Unsupported) {
+                                message
+                            } else {
+                                match?.reason ?: message
+                            },
                             summaryColor = BasicComponentDefaults.summaryColor(
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 disabledColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,

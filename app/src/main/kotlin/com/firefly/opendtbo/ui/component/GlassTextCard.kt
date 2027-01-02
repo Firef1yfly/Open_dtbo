@@ -15,6 +15,7 @@ import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassCardDefaults
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 /**
  * 页面级玻璃 backdrop：由 MiuixDemoApp 在根层唯一 [Modifier.layerBackdrop] 处
@@ -36,6 +37,7 @@ fun GlassTextCard(
     cornerRadius: Dp = GlassCardDefaults.CornerRadius,
     insideMargin: PaddingValues = GlassCardDefaults.InsideMargin,
     colors: CardColors? = null,
+    onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val glass = LocalGlassEffectEnabled.current &&
@@ -47,6 +49,9 @@ fun GlassTextCard(
             modifier = modifier,
             cornerRadius = cornerRadius,
             insideMargin = insideMargin,
+            pressFeedbackType = if (onClick != null) PressFeedbackType.Tilt else PressFeedbackType.None,
+            showIndication = onClick != null,
+            onClick = onClick,
             content = content,
         )
     } else {
@@ -58,6 +63,9 @@ fun GlassTextCard(
                 color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surfaceContainer,
                 contentColor = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceContainer,
             ),
+            onClick = onClick,
+            showIndication = onClick != null,
+            pressFeedbackType = if (onClick != null) PressFeedbackType.Tilt else PressFeedbackType.None,
             content = content,
         )
     }

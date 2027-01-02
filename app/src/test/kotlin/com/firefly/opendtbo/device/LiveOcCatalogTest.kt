@@ -378,4 +378,115 @@ class LiveOcCatalogTest {
         assertTrue(urls.any { "api.github.com/repos/Firef1yfly/OpenDtbo-KO/contents/catalog.json?ref=main" in it })
         assertFalse(urls.any { "statically" in it })
     }
+
+    @Test
+    fun experimentalSwitchFiltersSelectorCandidates() {
+        val sha = "a".repeat(64)
+        val json = """
+            {
+              "schemaVersion": 1,
+              "entries": [
+                {"id": "ver", "name": "ver", "device": "onyx", "kernelRelease": "k1", "moduleName": "m", "koPath": "ko/onyx/ver.ko", "sha256": "$sha", "status": "verified", "builtAt": {"date": "2026-01-01"}},
+                {"id": "exp", "name": "exp", "device": "onyx", "kernelRelease": "k1", "moduleName": "m", "koPath": "ko/onyx/exp.ko", "sha256": "$sha", "status": "experimental", "builtAt": {"date": "2026-01-02"}},
+                {"id": "dep", "name": "dep", "device": "onyx", "kernelRelease": "k1", "moduleName": "m", "koPath": "ko/onyx/dep.ko", "sha256": "$sha", "status": "deprecated", "builtAt": {"date": "2026-01-03"}}
+              ]
+            }
+        """.trimIndent()
+        val catalog = LiveOcCatalog.parseCatalog(json)!!
+        val match = LiveOcCatalog.match(catalog, "onyx", "k1")
+        assertEquals(
+            listOf("ver", "dep"),
+            LiveOcCatalog.visibleCandidates(match, showExperimental = false).map { it.id },
+            "关闭「显示实验性模块」时应隐藏 experimental 条目",
+        )
+        assertEquals(
+            listOf("ver", "exp", "dep"),
+            LiveOcCatalog.visibleCandidates(match, showExperimental = true).map { it.id },
+            "开启后应恢复原有排序（verified → experimental → deprecated）",
+        )
+        assertEquals(
+            "ver",
+            LiveOcCatalog.resolveSelection(match, null, showExperimental = false, allowKernelMismatch = false)?.id,
+        )
+        assertEquals(
+            "ver",
+            LiveOcCatalog.resolveSelection(match, "exp", showExperimental = false, allowKernelMismatch = false)?.id,
+            "被隐藏的实验性条目不应保持选中，应回退到精确内核的可见条目",
+        )
+        assertEquals(
+            "exp",
+            LiveOcCatalog.resolveSelection(match, "exp", showExperimental = true, allowKernelMismatch = false)?.id,
+        )
+    }
+
+    @Test
+    fun mismatchedKernelEntryRequiresExperimentalSwitches() {
+        val sha = "a".repeat(64)
+        val json = """
+            {
+              "schemaVersion": 1,
+              "entries": [
+                {"id": "old-kernel-exp", "name": "old", "device": "onyx", "kernelRelease": "old-k", "moduleName": "m", "koPath": "ko/onyx/old.ko", "sha256": "$sha", "status": "experimental", "builtAt": {"date": "2026-01-02"}},
+                {"id": "new-kernel-ver", "name": "new", "device": "onyx", "kernelRelease": "new-k", "moduleName": "m", "koPath": "ko/onyx/new.ko", "sha256": "$sha", "status": "verified", "builtAt": {"date": "2026-01-01"}}
+              ]
+            }
+        """.trimIndent()
+        val catalog = LiveOcCatalog.parseCatalog(json)!!
+        // 旧内核：精确条目存在但为实验性，默认隐藏且不因异内核候选而误选。
+        val oldMatch = LiveOcCatalog.match(catalog, "onyx", "old-k")
+        assertEquals("old-kernel-exp", oldMatch.entry?.id)
+        assertNull(LiveOcCatalog.resolveSelection(oldMatch, null, showExperimental = false, allowKernelMismatch = false))
+        assertEquals(
+            "old-kernel-exp",
+            LiveOcCatalog.resolveSelection(oldMatch, null, showExperimental = true, allowKernelMismatch = false)?.id,
+        )
+        assertEquals(
+            "new-kernel-ver",
+            LiveOcCatalog.resolveSelection(oldMatch, null, showExperimental = false, allowKernelMismatch = true)?.id,
+            "开启异内核放行后可退回首个可见候选",
+        )
+        // 未知内核：两种开关组合都不影响候选列表解析。
+        val unknown = LiveOcCatalog.match(catalog, "onyx", "unknown-k")
+        assertNull(unknown.entry)
+        assertEquals(
+            "new-kernel-ver",
+            LiveOcCatalog.resolveSelection(unknown, null, showExperimental = false, allowKernelMismatch = false)?.id,
+        )
+        assertEquals(
+            "new-kernel-ver",
+            LiveOcCatalog.resolveSelection(unknown, null, showExperimental = true, allowKernelMismatch = true)?.id,
+        )
+        assertTrue(LiveOcCatalog.kernelsMatch(catalog.entries.first { it.id == "new-kernel-ver" }, " new-k "))
+        assertFalse(LiveOcCatalog.kernelsMatch(catalog.entries.first { it.id == "new-kernel-ver" }, null))
+        assertFalse(LiveOcCatalog.kernelsMatch(catalog.entries.first { it.id == "new-kernel-ver" }, "old-k"))
+    }
+
+    @Test
+    fun selectorCardMetadataUsesStandardTitleAndTags() {
+        val sha = "b".repeat(64)
+        val json = """
+            {
+              "schemaVersion": 1,
+              "entries": [
+                {"id": "v", "name": "Redmi Turbo 4 Pro (onyx) 135Hz 临时屏幕超频（首选）", "device": "onyx", "kernelRelease": "k1", "moduleName": "m", "koPath": "ko/onyx/onyx135.ko", "sha256": "$sha", "status": "verified", "targetFps": 135, "targetClockHz": 1250000000, "builtAt": {"date": "2026-12-26"}},
+                {"id": "e", "name": "旧名称（实验性）", "device": "onyx", "kernelRelease": "k1", "moduleName": "m", "koPath": "ko/onyx/onyx137.ko", "sha256": "$sha", "status": "experimental", "targetFps": 137, "builtAt": {"date": "2027-01-02"}},
+                {"id": "d", "name": "dep", "device": "onyx", "kernelRelease": "k1", "moduleName": "m", "koPath": "ko/onyx/onyx144.ko", "sha256": "$sha", "status": "deprecated", "targetFps": 144}
+              ]
+            }
+        """.trimIndent()
+        val entries = LiveOcCatalog.parseCatalog(json)!!.entries
+        val verified = entries[0]
+        assertEquals("135Hz 临时屏幕超频", verified.displayTitle)
+        assertEquals("135 Hz", verified.refreshRateLabel)
+        assertEquals("已验证", verified.statusLabel)
+        assertEquals("2026-12-26", verified.displayTime)
+        assertEquals("onyx135.ko", verified.koFileName)
+        val experimental = entries[1]
+        assertEquals("137Hz 临时屏幕超频", experimental.displayTitle)
+        assertEquals("实验性", experimental.statusLabel)
+        val deprecated = entries[2]
+        assertEquals("已弃用", deprecated.statusLabel)
+        assertEquals("144 Hz", deprecated.refreshRateLabel)
+        assertEquals("144Hz 临时屏幕超频", deprecated.displayTitle)
+    }
 }

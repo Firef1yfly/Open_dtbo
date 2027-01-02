@@ -115,6 +115,22 @@ object LiveOcCatalog {
         /** KO 文件名（从 koPath 取 basename）。 */
         val koFileName: String get() = koPath.trim('/').substringAfterLast('/')
 
+        /** 选择菜单卡片标题：按目标刷新率统一命名，不带机型、状态或「首选」后缀。 */
+        val displayTitle: String get() = targetFps?.let { "${it}Hz 临时屏幕超频" } ?: name
+
+        /** 刷新率标签文本；缺少目标刷新率时不显示。 */
+        val refreshRateLabel: String? get() = targetFps?.let { "$it Hz" }
+
+        /** 验证状态标签文本：已验证 / 实验性 / 已弃用。 */
+        val statusLabel: String get() {
+            val key = status?.trim()?.lowercase(Locale.US).orEmpty()
+            return STATUS_LABELS[key] ?: status?.takeIf { it.isNotBlank() } ?: "未标注"
+        }
+
+        val isVerified: Boolean get() = status.equals("verified", ignoreCase = true)
+        val isExperimental: Boolean get() = status.equals("experimental", ignoreCase = true)
+        val isDeprecated: Boolean get() = status.equals("deprecated", ignoreCase = true)
+
         /** 供同机型按时间倒序排序的时间戳，缺失视为最早。 */
         val sortTimestamp: Long get() = parseTimestamp(displayTime) ?: Long.MIN_VALUE
 
@@ -191,6 +207,46 @@ object LiveOcCatalog {
             "内核版本不匹配：需要 ${candidates.joinToString(" / ") { it.kernelRelease }}，当前 $kernelRelease"
         }
         return Match(null, reason, candidates)
+    }
+
+    /** 条目的 kernelRelease 是否与本机内核版本逐字符一致（两端 trim 后比较）。 */
+    fun kernelsMatch(entry: Entry, kernelRelease: String?): Boolean {
+        val current = kernelRelease?.trim().orEmpty()
+        return current.isNotEmpty() && entry.kernelRelease.trim() == current
+    }
+
+    /**
+     * KO 选择菜单可见候选：关闭「显示实验性模块」时隐藏 experimental 条目，
+     * 其余条目的排序沿用 [forDevice]（verified → experimental → deprecated）。
+     */
+    fun visibleCandidates(match: Match?, showExperimental: Boolean): List<Entry> {
+        val candidates = match?.candidates.orEmpty()
+        return if (showExperimental) candidates else candidates.filterNot { it.isExperimental }
+    }
+
+    /**
+     * 解析当前选中条目：
+     * 1. 显式选中的条目（须在当前可见候选中）；
+     * 2. 与本机内核精确匹配且可见的条目；
+     * 3. 内核精确匹配条目存在但被实验性过滤隐藏：未开启异内核放行时返回 null，
+     *    由页面提示开启「显示实验性模块」；
+     * 4. 无精确匹配（或开启异内核放行）时退回首个可见候选。
+     */
+    fun resolveSelection(
+        match: Match?,
+        selectedId: String?,
+        showExperimental: Boolean,
+        allowKernelMismatch: Boolean,
+    ): Entry? {
+        val visible = visibleCandidates(match, showExperimental)
+        if (visible.isEmpty()) return null
+        visible.firstOrNull { it.id == selectedId }?.let { return it }
+        val exact = match?.entry
+        if (exact != null) {
+            visible.firstOrNull { it.id == exact.id }?.let { return it }
+            if (!allowKernelMismatch) return null
+        }
+        return visible.first()
     }
 
     /** 解析 YYYY-MM-DD 或 ISO-8601 日期为毫秒时间戳。 */

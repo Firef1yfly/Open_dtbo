@@ -17,6 +17,8 @@ object AppSettings {
     private const val KEY_UPDATE_CHANNEL = "update_channel"
     private const val KEY_LIVE_OC_SUPPORT_CHECKED = "live_oc_support_checked"
     private const val KEY_LAST_ACCESS_LEVEL = "last_access_level"
+    private const val KEY_LIVE_OC_ALLOW_KERNEL_MISMATCH = "live_oc_allow_kernel_mismatch"
+    private const val KEY_LIVE_OC_SHOW_EXPERIMENTAL = "live_oc_show_experimental"
 
     /** 版本更新渠道：稳定版仅接收稳定版更新，开发版接收开发版与稳定版更新。 */
     enum class UpdateChannel(val label: String, val tagSuffix: String) {
@@ -50,6 +52,34 @@ object AppSettings {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_LIVE_OC_SUPPORT_CHECKED, true)
+            .apply()
+    }
+
+    /**
+     * 是否允许加载 kernelRelease 与本机不一致的 KO。默认关闭（实验性）。
+     */
+    fun loadLiveOcAllowKernelMismatch(context: Context): Boolean =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_LIVE_OC_ALLOW_KERNEL_MISMATCH, false)
+
+    fun saveLiveOcAllowKernelMismatch(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_LIVE_OC_ALLOW_KERNEL_MISMATCH, enabled)
+            .apply()
+    }
+
+    /**
+     * 是否在 KO 选择菜单显示状态为 experimental 的同机型条目。默认关闭。
+     */
+    fun loadLiveOcShowExperimental(context: Context): Boolean =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_LIVE_OC_SHOW_EXPERIMENTAL, false)
+
+    fun saveLiveOcShowExperimental(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_LIVE_OC_SHOW_EXPERIMENTAL, enabled)
             .apply()
     }
 
