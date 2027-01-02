@@ -163,6 +163,10 @@ private sealed interface Route : NavKey {
     @Serializable data object DtboPack : Route
     @Serializable data object DtboPackMenu : Route
     @Serializable data object LiveOcKoSelector : Route
+    @Serializable data object ChargeThermalWall : Route
+    @Serializable data object ChargeThermalCurve : Route
+    @Serializable data object ChargeFullSpeed : Route
+    @Serializable data object ChargeParams : Route
     @Serializable data class DtboBackupDetail(val record: com.firefly.opendtbo.device.BackupRecord) : Route
 }
 
@@ -675,6 +679,10 @@ fun MiuixDemoApp() {
                          onOpenDtbo = { navController.push(Route.Dtbo) },
                         onOpenUnpack = { navController.push(Route.DtboUnpack) },
                         onOpenPack = { navController.push(Route.DtboPack) },
+                        onOpenChargeThermalWall = { navController.push(Route.ChargeThermalWall) },
+                        onOpenChargeThermalCurve = { navController.push(Route.ChargeThermalCurve) },
+                        onOpenChargeFullSpeed = { navController.push(Route.ChargeFullSpeed) },
+                        onOpenChargeParams = { navController.push(Route.ChargeParams) },
                         onOpenLiveOcKoSelector = { m ->
                             liveOcMatch = m
                             navController.push(Route.LiveOcKoSelector)
@@ -833,6 +841,50 @@ fun MiuixDemoApp() {
                             panelToken = AppState.deviceInfo?.panelToken,
                             onBack = { navController.pop() },
                         )
+                    }
+                }
+                entry<Route.ChargeThermalWall> {
+                    SubScreen(
+                        glass = glassEffect && blurBars && isRuntimeShaderSupported(),
+                        dialogBackdrop = dialogBackdrop,
+                        title = "温控墙",
+                        onBack = { navController.pop() },
+                        blurBars = blurBars,
+                    ) { padding, scrollBehavior ->
+                        ChargeThermalWallPage(innerPadding = padding, scrollBehavior = scrollBehavior)
+                    }
+                }
+                entry<Route.ChargeThermalCurve> {
+                    SubScreen(
+                        glass = glassEffect && blurBars && isRuntimeShaderSupported(),
+                        dialogBackdrop = dialogBackdrop,
+                        title = "温控电流曲线",
+                        onBack = { navController.pop() },
+                        blurBars = blurBars,
+                    ) { padding, scrollBehavior ->
+                        ChargeThermalCurvePage(innerPadding = padding, scrollBehavior = scrollBehavior)
+                    }
+                }
+                entry<Route.ChargeFullSpeed> {
+                    SubScreen(
+                        glass = glassEffect && blurBars && isRuntimeShaderSupported(),
+                        dialogBackdrop = dialogBackdrop,
+                        title = "满速范围",
+                        onBack = { navController.pop() },
+                        blurBars = blurBars,
+                    ) { padding, scrollBehavior ->
+                        ChargeFullSpeedPage(innerPadding = padding, scrollBehavior = scrollBehavior)
+                    }
+                }
+                entry<Route.ChargeParams> {
+                    SubScreen(
+                        glass = glassEffect && blurBars && isRuntimeShaderSupported(),
+                        dialogBackdrop = dialogBackdrop,
+                        title = "充电参数（未验证）",
+                        onBack = { navController.pop() },
+                        blurBars = blurBars,
+                    ) { padding, scrollBehavior ->
+                        ChargeParamsPage(innerPadding = padding, scrollBehavior = scrollBehavior)
                     }
                 }
             }
@@ -1025,6 +1077,10 @@ private fun MainScreen(
     onOpenUnpack: () -> Unit,
     onOpenPack: () -> Unit,
     onOpenLiveOcKoSelector: (com.firefly.opendtbo.device.LiveOcCatalog.Match?) -> Unit,
+    onOpenChargeThermalWall: () -> Unit,
+    onOpenChargeThermalCurve: () -> Unit,
+    onOpenChargeFullSpeed: () -> Unit,
+    onOpenChargeParams: () -> Unit,
     selectedKoId: String?,
     onShowAbout: () -> Unit,
     isDark: Boolean,
@@ -1219,6 +1275,10 @@ private fun MainScreen(
                 Page.Battery -> BatteryPage(
                     innerPadding = pagePadding,
                     scrollBehavior = pageScrollBehaviors[Page.Battery.ordinal],
+                    onOpenThermalWall = onOpenChargeThermalWall,
+                    onOpenThermalCurve = onOpenChargeThermalCurve,
+                    onOpenFullSpeed = onOpenChargeFullSpeed,
+                    onOpenChargeParams = onOpenChargeParams,
                 )
                 Page.LiveOc -> LiveOcPage(
                     innerPadding = pagePadding,

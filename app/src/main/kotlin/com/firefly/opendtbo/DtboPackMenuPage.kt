@@ -57,6 +57,13 @@ private fun PanelPatch.describe(): String {
         }
         parts += "充电改动 ${labels.size} 项（${labels.take(2).joinToString("、")}${if (labels.size > 2) "…" else ""}）"
     }
+    if (chargeTables.isNotEmpty()) {
+        parts += "温控/电流表改动 ${chargeTables.size} 项"
+    }
+    if (chargeCurves.isNotEmpty()) {
+        val labels = chargeCurves.keys.map { it.substringAfterLast('|') }
+        parts += "充电曲线改动 ${labels.size} 项（${labels.take(2).joinToString("、")}${if (labels.size > 2) "…" else ""}）"
+    }
     return parts.joinToString(" · ")
 }
 

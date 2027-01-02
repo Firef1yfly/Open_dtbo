@@ -308,6 +308,94 @@ object BatteryCollector {
         return ChargeProtocol(realType, usbType, chargeType, adapterId, adapterSvid, powerMax)
     }
 
+    /**
+     * 运行时温控快照：把 DTS 静态表（wired_thermal 的 15 档）与真机当前状态对照，
+     * 用于界面展示「当前温控档位 / 电池温度 / 是否被温控降流」。
+     *
+     * 全部来自只读 sysfs，不写设备。字段为 null 表示该节点未找到或读取失败。
+     */
+    data class RuntimeThermal(
+        /** 温控表当前档位（0=不施加表限制，1..15 对应 wired_thermal 的行）。 */
+        val wiredCtrlLimit: Int?,
+        /** 温控表最大档位数（soc:mca_charger_thermal 里由 len/10 决定，通常 15）。 */
+        val wiredMaxLevel: Int?,
+        /** battery/charge_control_limit 与 cooling device 的当前/最大档位。 */
+        val chargeControlLimit: Int?,
+        val chargeControlLimitMax: Int?,
+        /** 电池温度（°C，battery/temp 是 0.1°C 口径，已换算）。 */
+        val batteryTempC: Double?,
+        /** 充电 IC/适配器温度（thermal_zone 里 *_therm 的 m°C 口径，已换算）。 */
+        val chargerTempC: Double?,
+        /** 电池 NTC 温度（batt_therm zone）。 */
+        val battNtcTempC: Double?,
+        /** PMIC 结温（pm7550ba_tz / pmxr2230_tz，m°C 口径）。 */
+        val pmicTempC: Double?,
+        /** 是否处于充电态（从 power_supply battery/status 判断）。 */
+        val charging: Boolean,
+    ) {
+        val found: Boolean get() = wiredCtrlLimit != null || batteryTempC != null || chargerTempC != null
+    }
+
+    /**
+     * 读取运行时温控快照。必须在 IO 线程调用。
+     *
+     * 路径按 onyx（SM8735）实测值读取；节点不存在时对应字段为 null。
+     * 只在一次 su 脚本里批量读取，不写设备。
+     */
+    fun collectRuntimeThermal(): RuntimeThermal {
+        if (!isRootAvailable()) {
+            return RuntimeThermal(null, null, null, null, null, null, null, null, false)
+        }
+        // 输出 KEY=VALUE，一次 su 完成全部读取。
+        val script = """
+            emit() { if [ -r "${'$'}1" ]; then printf '%s=%s\n' "${'$'}2" "`cat "${'$'}1" 2>/dev/null | tr '\n' ' '`"; fi; }
+            emit /sys/devices/platform/soc/soc:mca_charger_thermal/wired_ctrl_limit WIRED_LIMIT
+            emit /sys/devices/platform/soc/soc:mca_charger_thermal/wired_chg_curr WIRED_CHG
+            emit /sys/class/power_supply/battery/charge_control_limit CCL
+            emit /sys/class/power_supply/battery/charge_control_limit_max CCL_MAX
+            emit /sys/class/power_supply/battery/temp BATT_TEMP
+            emit /sys/class/power_supply/battery/status STATUS
+            emit /sys/class/thermal/cooling_device37/type BAT_COOL_TYPE
+            emit /sys/class/thermal/cooling_device37/cur_state BAT_COOL_CUR
+            emit /sys/class/thermal/cooling_device37/max_state BAT_COOL_MAX
+            for z in /sys/class/thermal/thermal_zone*; do
+                t=`cat "${'$'}z/type" 2>/dev/null`
+                case "${'$'}t" in
+                    charger_therm) emit "${'$'}z/temp" CHARGER_TEMP ;;
+                    batt_therm) emit "${'$'}z/temp" BATT_NTC_TEMP ;;
+                    pm7550ba_tz|pmxr2230_tz) emit "${'$'}z/temp" PMIC_TEMP ;;
+                esac
+            done
+        """.trimIndent()
+        // 同名键（如两个 PMIC zone 都记 PMIC_TEMP）保留首次出现，避免被后一个覆盖。
+        val values = LinkedHashMap<String, String>()
+        su(script).lineSequence().forEach { line ->
+            val eq = line.indexOf('=')
+            if (eq > 0) values.putIfAbsent(line.substring(0, eq), line.substring(eq + 1).trim())
+        }
+
+        fun intOf(key: String): Int? = values[key]?.toIntOrNull()
+        fun tempC(key: String): Double? =
+            values[key]?.toIntOrNull()?.let { if (it > 250_000 || it < -100_000) null else it / 1000.0 }
+        fun battTempC(): Double? =
+            values["BATT_TEMP"]?.toIntOrNull()?.let { it / 10.0 }
+
+        val status = values["STATUS"]?.lowercase().orEmpty()
+        val charging = status.contains("charging") && !status.contains("discharging") && !status.contains("not")
+
+        return RuntimeThermal(
+            wiredCtrlLimit = intOf("WIRED_LIMIT"),
+            wiredMaxLevel = values["BAT_COOL_MAX"]?.toIntOrNull()?.let { (it - 1).coerceAtLeast(0) },
+            chargeControlLimit = intOf("CCL"),
+            chargeControlLimitMax = intOf("CCL_MAX"),
+            batteryTempC = battTempC(),
+            chargerTempC = tempC("CHARGER_TEMP"),
+            battNtcTempC = tempC("BATT_NTC_TEMP"),
+            pmicTempC = tempC("PMIC_TEMP"),
+            charging = charging,
+        )
+    }
+
     private fun readNode(spec: NodeSpec, probed: Map<String, String>): BatteryNode {
         val path = resolve(spec, probed)
         val value = path?.let { probed[it] }.orEmpty()

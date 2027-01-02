@@ -2,7 +2,6 @@ package com.firefly.opendtbo
 
 import com.firefly.opendtbo.ui.theme.pageScrollModifier
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -26,23 +24,19 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import androidx.compose.runtime.rememberCoroutineScope
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import com.firefly.opendtbo.ui.component.GlassTextCard
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.firefly.opendtbo.ui.component.AdaptiveDialog
+import com.firefly.opendtbo.device.BatteryCollector
 import com.firefly.opendtbo.device.BatteryNode
-import com.firefly.opendtbo.device.ChargeGroup
-import com.firefly.opendtbo.device.ChargeProp
-import com.firefly.opendtbo.device.ChargeUnit
+import com.firefly.opendtbo.device.ChargeThermalInfo
 
 /**
  * 关机电压原始值（单位 mV）显示为十六进制 + 十进制毫伏 + 伏特。
@@ -55,32 +49,46 @@ private fun formatVoltage(valueMv: Long): String {
 }
 
 /**
- * 电池和充电页。
+ * 电池和充电页（精简主入口）。
  *
- * 有意义的配置走 DTBO 设备树（功率上限 / 协议电流 / 温度保护 / 关机电压），
- * 打包刷入才生效；sysfs 节点仅作实时状态展示（电压 / 电流 / 功率 / 温度），
- * 不再让用户修改那些会被系统覆写或语义不明的底层节点。
+ * 只保留核心实时状态与二级页入口，避免一屏堆满上百行属性：
+ * - 当前协议 / 实时状态 / 关机电压；
+ * - 「温控墙」「温控曲线」「满速范围」三个二级页（只读展示 + 可改项入口）；
+ * - 「充电参数（未验证）」二级页，收纳未验证的充电配置项。
+ *
+ * 有意义的配置走 DTBO 设备树，打包刷入才生效；sysfs 节点仅作实时状态展示。
  */
 @Composable
 fun BatteryPage(
     innerPadding: PaddingValues,
     scrollBehavior: ScrollBehavior? = null,
+    onOpenThermalWall: () -> Unit = {},
+    onOpenThermalCurve: () -> Unit = {},
+    onOpenFullSpeed: () -> Unit = {},
+    onOpenChargeParams: () -> Unit = {},
 ) {
     val listModifier = pageScrollModifier(scrollBehavior)
     var protocol by remember { mutableStateOf(AppState.chargeProtocol) }
     var message by remember { mutableStateOf<String?>(null) }
     var editingShutdown by remember { mutableStateOf(false) }
-    var editingCharge by remember { mutableStateOf<ChargeProp?>(null) }
-    var editingTable by remember { mutableStateOf<ChargeProp?>(null) }
     val shutdown = AppState.shutdownVoltage
     val shutdownPatch = AppState.panelPatch.shutdownVoltage
+    val chargeThermal = AppState.chargeThermal
     val chargeInfo = AppState.chargeInfo
-    val chargePatch = AppState.panelPatch.chargeValues
+    var runtimeThermal by remember { mutableStateOf(AppState.runtimeThermal) }
 
     // 协议是慢变量，且采集含 find 遍历：延迟到切页动画结束后再采集，避免叠加掉帧。
     LaunchedEffect(Unit) {
         delay(400)
         if (protocol == null || protocol?.found != true) protocol = AppState.ensureChargeProtocol()
+        runtimeThermal = AppState.ensureRuntimeThermal()
+    }
+    // 温控档位/温度是实时量，驻留本页时定期刷新。
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(2000)
+            runtimeThermal = AppState.ensureRuntimeThermal(force = true)
+        }
     }
 
     LazyColumn(
@@ -137,6 +145,33 @@ fun BatteryPage(
         // ---- 实时状态（只读，展示用） ----
         item(key = "realtime_card") { RealtimeStatusCard() }
 
+        // ---- 温控与快充（二级页入口，摘要式展示） ----
+        if (chargeThermal != null && chargeThermal.found) {
+            item(key = "thermal_entries") {
+                GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    ArrowPreference(
+                        title = "温控墙",
+                        summary = thermalWallSummary(chargeThermal, runtimeThermal),
+                        onClick = onOpenThermalWall,
+                    )
+                    if (chargeThermal.wiredThermal.isNotEmpty()) {
+                        ArrowPreference(
+                            title = "温控电流曲线",
+                            summary = thermalCurveSummary(chargeThermal, runtimeThermal),
+                            onClick = onOpenThermalCurve,
+                        )
+                    }
+                    if (chargeThermal.primary != null) {
+                        ArrowPreference(
+                            title = "满速范围",
+                            summary = fullSpeedSummary(chargeThermal),
+                            onClick = onOpenFullSpeed,
+                        )
+                    }
+                }
+            }
+        }
+
         // ---- 关机电压（dtbo） ----
         item(key = "shutdown_voltage_card") {
             GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
@@ -151,12 +186,6 @@ fun BatteryPage(
                         },
                         onClick = { editingShutdown = true },
                     )
-                    shutdown.props.forEach { prop ->
-                        BasicComponent(
-                            title = prop.name,
-                            summary = "${formatVoltage(prop.value)} · ${prop.node.substringAfterLast('/')}",
-                        )
-                    }
                     Text(
                         text = "修改后请返回首页点击绿色状态卡（「点击管理 DTBO 分区」），在分区管理里打包并刷入才生效。",
                         style = MiuixTheme.textStyles.footnote1,
@@ -173,98 +202,18 @@ fun BatteryPage(
             }
         }
 
-        // ---- 温度保护（dtbo） ----
-        val tempProps = chargeInfo?.byGroup(ChargeGroup.TEMPERATURE).orEmpty()
-        if (tempProps.isNotEmpty()) {
-            item(key = "temp_card") {
-                ChargePropCard(
-                    props = tempProps,
-                    patch = chargePatch,
-                    tablePatch = AppState.panelPatch.chargeTables,
-                    dtboMissing = chargeInfo == null,
-                    onEdit = { editingCharge = it },
-                    onEditTable = { editingTable = it },
-                )
+        // ---- 充电参数（未验证，二级页） ----
+        if (chargeInfo != null) {
+            item(key = "charge_params_entry") {
+                GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    ArrowPreference(
+                        title = "充电参数（未验证）",
+                        summary = "温度保护 / 功率声明值 / 电流限制",
+                        onClick = onOpenChargeParams,
+                    )
+                }
             }
         }
-
-        // ---- 尚未验证的功率/电流配置 ----
-        item(key = "unverified_warning") {
-            Card(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                colors = CardDefaults.defaultColors(
-                    color = MiuixTheme.colorScheme.errorContainer,
-                    contentColor = MiuixTheme.colorScheme.onErrorContainer,
-                ),
-            ) {
-                Text(
-                    text = "⚠ 以下功能尚未经过验证，已暂时停用。修改充电功率与电流属于系统级写操作，错误数值可能导致充电异常、过热或无法开机；相关选项已置灰不可用。",
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                )
-            }
-        }
-
-        // ---- 协商功率声明值（dtbo，未验证，只读置灰） ----
-        val powerProps = chargeInfo?.byGroup(ChargeGroup.POWER).orEmpty()
-        if (powerProps.isNotEmpty()) {
-            item(key = "power_card") {
-                ChargePropCard(
-                    props = powerProps,
-                    patch = chargePatch,
-                    tablePatch = AppState.panelPatch.chargeTables,
-                    dtboMissing = true,
-                    footnote = "这是与充电头协商的功率声明值（如 90W），用于系统显示档位。",
-                    onEdit = { editingCharge = it },
-                    onEditTable = { editingTable = it },
-                )
-            }
-        }
-
-        // ---- 充电电流限制（dtbo，未验证，只读置灰） ----
-        val currentProps = chargeInfo?.byGroup(ChargeGroup.CURRENT).orEmpty()
-        if (currentProps.isNotEmpty()) {
-            item(key = "current_card") {
-                ChargePropCard(
-                    props = currentProps,
-                    patch = chargePatch,
-                    tablePatch = AppState.panelPatch.chargeTables,
-                    dtboMissing = true,
-                    footnote = "分流电流数组（div_max_curr / div_single_curr）决定双电芯实际充电功率。",
-                    onEdit = { editingCharge = it },
-                    onEditTable = { editingTable = it },
-                )
-            }
-        }
-    }
-
-    editingCharge?.let { prop ->
-        ChargeValueDialog(
-            prop = prop,
-            onDismiss = { editingCharge = null },
-            onConfirm = { value ->
-                AppState.panelPatch = AppState.panelPatch.copy(
-                    chargeValues = AppState.panelPatch.chargeValues + (prop.key to value),
-                )
-                message = "${prop.label} 已设为 ${formatChargeValue(prop, value)}，请返回首页点击绿色状态卡进入分区管理后打包刷入"
-                editingCharge = null
-            },
-        )
-    }
-
-    editingTable?.let { prop ->
-        ChargeTableDialog(
-            prop = prop,
-            onDismiss = { editingTable = null },
-            onConfirm = { values ->
-                AppState.panelPatch = AppState.panelPatch.copy(
-                    chargeTables = AppState.panelPatch.chargeTables + (prop.key to values),
-                )
-                message = "${prop.label} 已修改，请返回首页点击绿色状态卡进入分区管理后打包刷入"
-                editingTable = null
-            },
-        )
     }
 
     if (editingShutdown && shutdown != null && shutdown.found) {
@@ -279,6 +228,44 @@ fun BatteryPage(
             },
         )
     }
+}
+
+/** 温控墙摘要：充电 IC / 适配器温度上限 + OVP + 连接器防烧触发温度。 */
+private fun thermalWallSummary(
+    thermal: ChargeThermalInfo,
+    runtime: BatteryCollector.RuntimeThermal?,
+): String {
+    val parts = mutableListOf<String>()
+    thermal.dieTempMaxC?.let { parts += "IC ${it}°C" }
+    thermal.adpTempMaxC?.let { parts += "适配器 ${it}°C" }
+    thermal.ovpFfcMv?.let { parts += "OVP ${it}/${thermal.ovpNormalMv ?: "?"}mV" }
+    thermal.antiburnTriggerC?.let { parts += "连接器 ${it}°C" }
+    runtime?.batteryTempC?.let { parts += "当前电池 %.1f°C".format(it) }
+    return parts.joinToString(" · ").ifEmpty { "查看阈值" }
+}
+
+/** 温控曲线摘要：档位数 + 当前档位（含该档 CP 电流）。 */
+private fun thermalCurveSummary(
+    thermal: ChargeThermalInfo,
+    runtime: BatteryCollector.RuntimeThermal?,
+): String {
+    val level = runtime?.wiredCtrlLimit
+    val current = level?.let { lv ->
+        if (lv == 0) "当前不限档"
+        else {
+            val cur = thermal.wiredThermal.getOrNull(lv - 1)?.maxDivCurrent ?: 0
+            "当前 ${lv} 档（CP ${cur} mA · ${com.firefly.opendtbo.device.ChargePowerTiers.label(cur)}）"
+        }
+    }
+    val top = thermal.wiredThermal.firstOrNull()?.maxDivCurrent ?: 0
+    return "${thermal.wiredThermal.size} 档 × 10 列（满档 ${com.firefly.opendtbo.device.ChargePowerTiers.label(top)}）" + (current?.let { " · $it" } ?: "")
+}
+
+/** 满速范围摘要：峰值电流 + 满速温区。 */
+private fun fullSpeedSummary(thermal: ChargeThermalInfo): String {
+    val peak = thermal.primary?.peakCurrentMa ?: 0
+    val ranges = thermal.fullSpeedRanges.joinToString(" / ") { "${it.lowC}~${it.highC}°C" }
+    return "峰值 $peak mA（${com.firefly.opendtbo.device.ChargePowerTiers.label(peak)}）· $ranges"
 }
 
 /**
@@ -344,51 +331,6 @@ private fun BatteryNode.displayValue(): String {
     return value + unit
 }
 
-private fun formatChargeValue(prop: ChargeProp, raw: Long): String = when (prop.unit) {
-    ChargeUnit.MILLIWATT -> "$raw mW (%.1f W)".format(raw / 1000.0)
-    ChargeUnit.WATT -> "$raw W（协商声明值）"
-    ChargeUnit.MILLIAMP -> "$raw mA"
-    ChargeUnit.CELSIUS -> "$raw °C"
-    ChargeUnit.TABLE, ChargeUnit.CURRENT_ARRAY -> "$raw mA"
-}
-
-/** 充电属性卡片：点击可编辑项弹窗，显示已待打包的改动。 */
-@Composable
-private fun ChargePropCard(
-    props: List<ChargeProp>,
-    patch: Map<String, Long>,
-    tablePatch: Map<String, List<Long>>,
-    dtboMissing: Boolean,
-    footnote: String? = null,
-    onEdit: (ChargeProp) -> Unit,
-    onEditTable: (ChargeProp) -> Unit,
-) {
-    GlassTextCard(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-        props.forEach { prop ->
-            val pending = tablePatch[prop.key]?.let { "已改动 ${it.size} 项 → 待打包刷入" }
-                ?: patch[prop.key]?.let { "${formatChargeValue(prop, it)} → 待打包刷入" }
-            val summary = pending ?: "${prop.display()} · ${prop.node.substringAfterLast('/')}"
-            if (dtboMissing) {
-                BasicComponent(title = prop.label, summary = summary)
-            } else {
-                ArrowPreference(
-                    title = prop.label,
-                    summary = summary,
-                    onClick = { if (prop.isTable) onEditTable(prop) else onEdit(prop) },
-                )
-            }
-        }
-        if (footnote != null) {
-            Text(
-                text = footnote,
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            )
-        }
-    }
-}
-
 /** 关机电压弹窗：十六进制/十进制输入，写入面板补丁等待打包。 */
 @Composable
 private fun ShutdownVoltageDialog(
@@ -450,153 +392,6 @@ private fun ShutdownVoltageDialog(
             TextButton(
                 text = "确定",
                 onClick = { if (valid && value != null) onConfirm(value) },
-                modifier = Modifier.weight(1f),
-                enabled = valid,
-                colors = ButtonDefaults.textButtonColorsPrimary(),
-            )
-        }
-    }
-}
-
-/** 充电属性输入弹窗：支持人类可读单位（W / mA / °C）与原始 u32。 */
-@Composable
-private fun ChargeValueDialog(
-    prop: ChargeProp,
-    onDismiss: () -> Unit,
-    onConfirm: (Long) -> Unit,
-) {
-    var text by remember { mutableStateOf(prop.value.toString()) }
-    val raw = text.trim()
-    val parsed: Long? = when (prop.unit) {
-        ChargeUnit.MILLIWATT -> {
-            // 带小数点按 W 处理（×1000），整数按原始 mW。
-            if (raw.contains('.')) raw.toDoubleOrNull()?.let { (it * 1000).toLong() }
-            else raw.toLongOrNull()
-        }
-        else -> raw.toLongOrNull()
-    }
-    val valid = parsed != null && parsed in 0..0xFFFFFFFFL
-    val focusRequester = remember { FocusRequester() }
-
-    LaunchedEffect(Unit) {
-        try { focusRequester.requestFocus() } catch (_: Exception) {}
-    }
-
-    AdaptiveDialog(
-        show = true,
-        title = prop.label,
-        summary = prop.hint,
-        onDismissRequest = onDismiss,
-    ) {
-        TextField(
-            value = text,
-            onValueChange = { text = it },
-            label = when (prop.unit) {
-                ChargeUnit.MILLIWATT -> "${prop.label}（mW 或 W）"
-                ChargeUnit.WATT -> "${prop.label}（W）"
-                ChargeUnit.MILLIAMP -> "${prop.label}（mA）"
-                ChargeUnit.CELSIUS -> "${prop.label}（°C）"
-                ChargeUnit.TABLE -> "${prop.label}（mA 表）"
-                ChargeUnit.CURRENT_ARRAY -> "${prop.label}（mA 数组）"
-            },
-            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Text,
-                imeAction = ImeAction.Done,
-            ),
-            keyboardActions = KeyboardActions(onDone = { if (valid && parsed != null) onConfirm(parsed) }),
-            singleLine = true,
-        )
-        Text(
-            text = if (valid) {
-                "原值 ${prop.display()} → 新值 ${formatChargeValue(prop, parsed!!)}"
-            } else {
-                "请输入有效的数值（0 - 4294967295）"
-            },
-            style = MiuixTheme.textStyles.footnote1,
-            color = if (valid) {
-                MiuixTheme.colorScheme.onSurfaceVariantSummary
-            } else {
-                MiuixTheme.colorScheme.error
-            },
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
-        )
-        Row(horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(20.dp))
-            TextButton(
-                text = "确定",
-                onClick = { if (valid && parsed != null) onConfirm(parsed) },
-                modifier = Modifier.weight(1f),
-                enabled = valid,
-                colors = ButtonDefaults.textButtonColorsPrimary(),
-            )
-        }
-    }
-}
-
-/** 数组类充电属性（温控表 / 电流数组）输入弹窗：空格分隔十进制 mA，长度须与原值一致。 */
-@Composable
-private fun ChargeTableDialog(
-    prop: ChargeProp,
-    onDismiss: () -> Unit,
-    onConfirm: (List<Long>) -> Unit,
-) {
-    val expected = prop.values.size
-    val inputLabel = if (prop.unit == ChargeUnit.CURRENT_ARRAY) {
-        "电流数组（${expected} 个 mA 值）"
-    } else {
-        "温控电流表（${expected} 个 mA 值）"
-    }
-    var text by remember { mutableStateOf(prop.values.joinToString(" ")) }
-    val parsed = text.trim().split(Regex("\\s+")).map { it.toLongOrNull() }
-    val valid = parsed.size == expected && parsed.all { it != null && it in 0..0xFFFFFFFFL }
-    val values = if (valid) parsed.map { it!! } else emptyList()
-    val focusRequester = remember { FocusRequester() }
-
-    LaunchedEffect(Unit) {
-        try { focusRequester.requestFocus() } catch (_: Exception) {}
-    }
-
-    AdaptiveDialog(
-        show = true,
-        title = prop.label,
-        summary = prop.hint,
-        onDismissRequest = onDismiss,
-    ) {
-        TextField(
-            value = text,
-            onValueChange = { text = it },
-            label = inputLabel,
-            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Text,
-                imeAction = ImeAction.Done,
-            ),
-            keyboardActions = KeyboardActions(onDone = { if (valid) onConfirm(values) }),
-            singleLine = false,
-            maxLines = 6,
-        )
-        Text(
-            text = if (valid) {
-                "已输入 ${values.size} 个值，长度正确"
-            } else {
-                "需要恰好 $expected 个数值（当前 ${parsed.size} 个），范围 0 - 4294967295"
-            },
-            style = MiuixTheme.textStyles.footnote1,
-            color = if (valid) {
-                MiuixTheme.colorScheme.onSurfaceVariantSummary
-            } else {
-                MiuixTheme.colorScheme.error
-            },
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
-        )
-        Row(horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(20.dp))
-            TextButton(
-                text = "确定",
-                onClick = { if (valid) onConfirm(values) },
                 modifier = Modifier.weight(1f),
                 enabled = valid,
                 colors = ButtonDefaults.textButtonColorsPrimary(),

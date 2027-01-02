@@ -176,10 +176,17 @@ data class PanelPatch(
     val chargeValues: Map<String, Long> = emptyMap(),
     /** 数组类充电属性改写：key -> 新的 u32 列表（长度必须与原值一致）。 */
     val chargeTables: Map<String, List<Long>> = emptyMap(),
+    /**
+     * 曲线类充电属性改写（temp_para 引用的 normal_para 与 ffc_para 系列等 NUL 分隔字符串属性）：
+     * key（"节点路径|属性名"）-> 新的曲线点（每点 电压mV 最大电流mA 最小电流mA）。
+     * 改写时要求新点数量与原曲线点数量一致（等长原位改写，长度不变）。
+     */
+    val chargeCurves: Map<String, List<ChargeCurvePoint>> = emptyMap(),
 ) {
     val isEmpty: Boolean get() =
         dfps == null && framerate == null && clockrate == null && timingNode == null &&
-            shutdownVoltage == null && chargeValues.isEmpty() && chargeTables.isEmpty()
+            shutdownVoltage == null && chargeValues.isEmpty() && chargeTables.isEmpty() &&
+            chargeCurves.isEmpty()
 }
 
 /** 打包结果。 */
@@ -436,6 +443,265 @@ object DtboEditor {
     }
 
     /**
+     * 从运行内存中的 dtbo 字节读取电池充电的温控墙、温控曲线与满速范围。
+     *
+     * 数据来源（均为原版 DTBO 的节点属性）：
+     * - `mca_charger_thermal/wired_thermal`：15 档 × 10 列电流表；
+     * - `mca_strategy_quick_charge`：die/adp 温度上限、max_power、min/max_vbat，以及
+     *   `batt_para` 指向的 `temp_para1/temp_para2`（每段 11 字段）与其引用的电压-电流曲线；
+     * - `mca_strategy_buckchg_class`：FFC 温区（ffc_temp_low/high）；
+     * - `mca_vbat_ovp_mon`：OVP 阈值（FFC/normal/迟滞）；
+     * - `connector_antiburn`：连接器防烧阈值。
+     */
+    fun readChargeThermalBytes(bytes: ByteArray): ChargeThermalInfo {
+        val table = readTable(bytes) ?: return emptyChargeThermal()
+        val props = collectAllProperties(bytes, table)
+        if (props.isEmpty()) return emptyChargeThermal()
+
+        // 属性按节点后缀定位；同名属性可能出现在多个节点，取第一个匹配。
+        fun nodePathOf(nodeSuffix: String): String? =
+            props.entries.firstOrNull { it.key.trimEnd('/').endsWith(nodeSuffix) }?.key?.trimEnd('/')
+        fun propsOf(nodeSuffix: String): List<EditableProp> {
+            val path = props.entries.firstOrNull { it.key.trimEnd('/').endsWith(nodeSuffix) }?.key
+                ?: return emptyList()
+            return props[path].orEmpty()
+        }
+        fun prop(nodeSuffix: String, name: String): EditableProp? =
+            propsOf(nodeSuffix).firstOrNull { it.name == name }
+
+        fun u32Of(nodeSuffix: String, name: String): Int? =
+            prop(nodeSuffix, name)?.takeIf { it.length == 4 }
+                ?.let { readU32(bytes, it.valueOffset) }
+
+        fun stringList(nodeSuffix: String, name: String): List<String>? {
+            val p = prop(nodeSuffix, name) ?: return null
+            return readNulSeparated(bytes, p.valueOffset, p.length)
+        }
+
+        fun curve(nodeSuffix: String, name: String): List<ChargeCurvePoint> {
+            val tokens = stringList(nodeSuffix, name) ?: return emptyList()
+            return parseCurve(tokens)
+        }
+
+        /** 曲线属性的定位 key（"节点路径|属性名"）；属性不存在时返回空串。 */
+        fun curveKey(nodeSuffix: String, name: String): String {
+            if (name == "null" || name.isBlank()) return ""
+            val node = nodePathOf(nodeSuffix) ?: return ""
+            val p = prop(nodeSuffix, name) ?: return ""
+            return "$node|${p.name}"
+        }
+
+        /** 单值 u32 属性的定位 key（"节点路径|属性名"）；不存在时返回空串。 */
+        fun propKey(nodeSuffix: String, name: String): String {
+            val node = nodePathOf(nodeSuffix) ?: return ""
+            val p = prop(nodeSuffix, name)?.takeIf { it.length == 4 } ?: return ""
+            return "$node|${p.name}"
+        }
+
+        /** 任意长度属性的定位 key（数组/曲线/字符串）；不存在时返回空串。 */
+        fun anyPropKey(nodeSuffix: String, name: String): String {
+            val node = nodePathOf(nodeSuffix) ?: return ""
+            val p = prop(nodeSuffix, name) ?: return ""
+            return "$node|${p.name}"
+        }
+
+        // ---- wired_thermal：150 个 u32 = 15 档 × 10 列 ----
+        val wired = prop("mca_charger_thermal", "wired_thermal")
+            // 必须是完整行（10 列 × 4 字节），否则尾部会被 floor 掉形成"看似正常"的残缺表。
+            ?.takeIf { it.length > 0 && it.length % 40 == 0 }
+            ?.let { p ->
+                (0 until p.length / 40).map { row ->
+                    val base = p.valueOffset + row * 40
+                    fun at(i: Int) = readU32(bytes, base + i * 4)
+                    WiredThermalRow(
+                        level = row + 1,
+                        buck5vIn = at(0),
+                        buck9vIn = at(1),
+                        buck5vIch = at(2),
+                        buck9vIch = at(3),
+                        div1Single = at(4),
+                        div1Multi = at(5),
+                        div2Single = at(6),
+                        div2Multi = at(7),
+                        div4Single = at(8),
+                        div4Multi = at(9),
+                    )
+                }
+            }.orEmpty()
+
+        // ---- 快充温区：batt_para → (role, batteryId, tempParaName) ----
+        val quickSuffix = "mca_strategy_quick_charge"
+        val battPara = stringList(quickSuffix, "batt_para").orEmpty()
+        val profiles = buildList {
+            // batt_para 每 3 个 token 一组：role / batteryId / tempParaName。
+            var i = 0
+            while (i + 2 < battPara.size) {
+                val role = battPara[i]
+                val batteryId = battPara[i + 1]
+                val paraName = battPara[i + 2]
+                i += 3
+                val tokens = stringList(quickSuffix, paraName) ?: continue
+                val ranges = parseTempPara(tokens) { t ->
+                    ChargeCurve(
+                        key = curveKey(quickSuffix, t),
+                        points = curve(quickSuffix, t),
+                    )
+                }
+                if (ranges.isNotEmpty()) {
+                    add(ChargeTempProfile("$role:$batteryId", paraName, ranges))
+                }
+            }
+        }
+
+        return ChargeThermalInfo(
+            profiles = profiles,
+            wiredThermal = wired,
+            maxPowerMw = u32Of(quickSuffix, "max_power")?.toLong()?.and(0xFFFFFFFFL),
+            dieTempMaxC = u32Of(quickSuffix, "die_temp_max"),
+            adpTempMaxC = u32Of(quickSuffix, "adp_temp_max"),
+            ffcTempLowC = u32Of("mca_strategy_buckchg_class", "ffc_temp_low"),
+            ffcTempHighC = u32Of("mca_strategy_buckchg_class", "ffc_temp_high"),
+            ovpFfcMv = u32Of("mca_vbat_ovp_mon", "vbat_ovp_threshold_ffc"),
+            ovpNormalMv = u32Of("mca_vbat_ovp_mon", "vbat_ovp_threshold_normal"),
+            ovpHysMv = u32Of("mca_vbat_ovp_mon", "vbat_ovp_threshold_hys"),
+            minVbatMv = u32Of(quickSuffix, "min_vbat"),
+            maxVbatMv = u32Of(quickSuffix, "max_vbat"),
+            rechargeVbatMv = u32Of(quickSuffix, "recharge_vbat"),
+            antiburnTriggerC = u32Of("connector_antiburn", "trigger_temp"),
+            antiburnRechargeC = u32Of("connector_antiburn", "recharge_temp"),
+            boardTempMaxC = u32Of("connector_antiburn", "max_thermal_board_temp"),
+            combSensorboardTriggerC = u32Of("connector_antiburn", "comb_sensorboard_con_trigger_temp"),
+            combRateTriggerC = u32Of("connector_antiburn", "comb_rate_conn_trigger_temp"),
+            maxTempRatePerSec = u32Of("connector_antiburn", "max_temp_increase_rate"),
+            fieldKeys = mapOf(
+                "dieTempMaxC" to propKey(quickSuffix, "die_temp_max"),
+                "adpTempMaxC" to propKey(quickSuffix, "adp_temp_max"),
+                "ffcTempLowC" to propKey("mca_strategy_buckchg_class", "ffc_temp_low"),
+                "ffcTempHighC" to propKey("mca_strategy_buckchg_class", "ffc_temp_high"),
+                "ovpFfcMv" to propKey("mca_vbat_ovp_mon", "vbat_ovp_threshold_ffc"),
+                "ovpNormalMv" to propKey("mca_vbat_ovp_mon", "vbat_ovp_threshold_normal"),
+                "ovpHysMv" to propKey("mca_vbat_ovp_mon", "vbat_ovp_threshold_hys"),
+                "minVbatMv" to propKey(quickSuffix, "min_vbat"),
+                "maxVbatMv" to propKey(quickSuffix, "max_vbat"),
+                "rechargeVbatMv" to propKey(quickSuffix, "recharge_vbat"),
+                "antiburnTriggerC" to propKey("connector_antiburn", "trigger_temp"),
+                "antiburnRechargeC" to propKey("connector_antiburn", "recharge_temp"),
+                "boardTempMaxC" to propKey("connector_antiburn", "max_thermal_board_temp"),
+                "combSensorboardTriggerC" to propKey("connector_antiburn", "comb_sensorboard_con_trigger_temp"),
+                "combRateTriggerC" to propKey("connector_antiburn", "comb_rate_conn_trigger_temp"),
+                "maxTempRatePerSec" to propKey("connector_antiburn", "max_temp_increase_rate"),
+            ),
+            wiredKey = anyPropKey("mca_charger_thermal", "wired_thermal"),
+        )
+    }
+
+    private fun emptyChargeThermal(): ChargeThermalInfo = ChargeThermalInfo(
+        profiles = emptyList(), wiredThermal = emptyList(),
+        maxPowerMw = null, dieTempMaxC = null, adpTempMaxC = null,
+        ffcTempLowC = null, ffcTempHighC = null,
+        ovpFfcMv = null, ovpNormalMv = null, ovpHysMv = null,
+        minVbatMv = null, maxVbatMv = null, rechargeVbatMv = null,
+        antiburnTriggerC = null, antiburnRechargeC = null, boardTempMaxC = null,
+        combSensorboardTriggerC = null, combRateTriggerC = null, maxTempRatePerSec = null,
+    )
+
+    /** 读 NUL 分隔的字符串数组属性。 */
+    private fun readNulSeparated(bytes: ByteArray, offset: Int, length: Int): List<String> {
+        val out = mutableListOf<String>()
+        var start = offset
+        val end = offset + length
+        var i = offset
+        while (i < end) {
+            if (bytes[i] == 0.toByte()) {
+                out.add(String(bytes, start, i - start, Charsets.UTF_8))
+                start = i + 1
+            }
+            i++
+        }
+        if (start < end) out.add(String(bytes, start, end - start, Charsets.UTF_8))
+        return out
+    }
+
+    /**
+     * 定位 NUL 分隔字符串数组里每个 token 的字节区间（start, len 含结尾 NUL）。
+     * 用于等长改写：len 是 token 可用的总字节数（含 NUL），新文本位数不能超过 len - 1。
+     */
+    private fun readTokenSpans(bytes: ByteArray, offset: Int, length: Int): List<Pair<Int, Int>> {
+        val out = mutableListOf<Pair<Int, Int>>()
+        var start = offset
+        val end = offset + length
+        var i = offset
+        while (i < end) {
+            if (bytes[i] == 0.toByte()) {
+                out.add(start to (i - start + 1))
+                start = i + 1
+            }
+            i++
+        }
+        if (start < end) {
+            // 末尾无 NUL 终止：不可安全改写，按不可写跳过。
+        }
+        return out
+    }
+
+    /** 把 `volt_para` 风格的三元组序列（电压/最大电流/最小电流）转成曲线。 */
+    private fun parseCurve(tokens: List<String>): List<ChargeCurvePoint> {
+        // 严格解析：token 数必须是 3 的倍数且每个 token 都能解析为整数，
+        // 否则整条曲线视为不可用（返回空列表）。不能静默丢弃非法 token 后重新三三成组，
+        // 否则电压/最大电流/最小电流会整体错位，得到「看似合法」的错误曲线。
+        if (tokens.isEmpty() || tokens.size % 3 != 0) return emptyList()
+        val nums = tokens.map { it.trim().toIntOrNull() ?: return emptyList() }
+        return nums.chunked(3).map { ChargeCurvePoint(it[0], it[1], it[2]) }
+    }
+
+    /**
+     * 解析 `temp_para*`：每 11 个字符串字段一段。
+     * 字段顺序（同平台驱动 mca_quick_charge_temp_para_ele）：
+     * temp_low, temp_high, low_hys, high_hys, max_current, normal_max_fv, ffc_max_fv,
+     * normal_para 名, ffc_para 名, stage_para 名, ffc_stage 名。
+     */
+    private fun parseTempPara(
+        tokens: List<String>,
+        curveLookup: (String) -> ChargeCurve,
+    ): List<ChargeTempRange> {
+        val out = mutableListOf<ChargeTempRange>()
+        var i = 0
+        while (i + 10 < tokens.size) {
+            val seg = tokens.subList(i, i + 11)
+            i += 11
+            val low = seg[0].trim().toIntOrNull()
+            val high = seg[1].trim().toIntOrNull()
+            val lowHys = seg[2].trim().toIntOrNull() ?: 0
+            val highHys = seg[3].trim().toIntOrNull() ?: 0
+            val maxCur = seg[4].trim().toIntOrNull()
+            val normalFv = seg[5].trim().toIntOrNull() ?: 0
+            val ffcFv = seg[6].trim().toIntOrNull() ?: 0
+            val normalName = seg[7].trim()
+            val ffcName = seg[8].trim()
+            if (low == null || high == null || maxCur == null) continue
+            val normalCurve = if (normalName == "null") ChargeCurve() else curveLookup(normalName)
+            val ffcCurve = if (ffcName == "null") ChargeCurve() else curveLookup(ffcName)
+            out.add(
+                ChargeTempRange(
+                    lowC = low,
+                    highC = high,
+                    lowHysteresisC = lowHys,
+                    highHysteresisC = highHys,
+                    maxCurrentMa = maxCur,
+                    normalFvMv = normalFv,
+                    ffcFvMv = ffcFv,
+                    normalCurve = normalCurve.points,
+                    ffcCurve = ffcCurve.points,
+                    normalCurveKey = normalCurve.key,
+                    ffcCurveKey = ffcCurve.key,
+                    tempParaName = normalName,
+                ),
+            )
+        }
+        return out
+    }
+
+    /**
      * 把 [patch] 应用到 [source]，写出新的 dtbo 镜像到 [output]。
      *
      * 数值类属性只改字节、不改长度；DFPS 档位数量变化时会移动后续字节，
@@ -534,6 +800,56 @@ object DtboEditor {
             }
         }
 
+        // 曲线类充电属性（temp_para 引用的 normal_para*/ffc_para* 等 NUL 分隔字符串属性）：
+        // 按 key 定位，逐 token 等长改写（数值位数变短时用前导空格补齐，驱动 kstrtoint 跳过空白；
+        // 变长则拒绝，避免移动后续字节破坏镜像）。
+        var curveCount = 0
+        if (patch.chargeCurves.isNotEmpty()) {
+            props.forEach { (path, list) ->
+                if (isMetadataPath(path)) return@forEach
+                val node = path.trimEnd('/')
+                list.forEach { prop ->
+                    val key = "$node|${prop.name}"
+                    val points = patch.chargeCurves[key] ?: return@forEach
+                    val spans = readTokenSpans(bytes, prop.valueOffset, prop.length)
+                    val oldPoints = parseCurve(readNulSeparated(bytes, prop.valueOffset, prop.length))
+                    if (oldPoints.size != points.size) {
+                        return Result.failure(
+                            IllegalArgumentException(
+                                "曲线点数不匹配：$key，应为 ${oldPoints.size} 个点（当前 ${points.size} 个）",
+                            ),
+                        )
+                    }
+                    val newValues = points.flatMap { listOf(it.voltageMv, it.currentMaxMa, it.currentMinMa) }
+                    if (spans.size != newValues.size) {
+                        return Result.failure(
+                            IllegalArgumentException("曲线 token 数不匹配：$key（应有 ${spans.size} 个数值）"),
+                        )
+                    }
+                    // 全量校验：所有数值（电压/最大电流/最小电流）都必须是非负 u32，
+                    // 不能在写回过程中才发现后续值为负（此前只校验 idx==0 会漏掉后两个字段）。
+                    if (newValues.any { it < 0 }) {
+                        return Result.failure(
+                            IllegalArgumentException("曲线数值非法（不能为负）：$key 含 ${newValues.filterIndexed { i, v -> v < 0 }.size} 个负值"),
+                        )
+                    }
+                    spans.forEachIndexed { idx, (start, len) ->
+                        val text = newValues[idx].toString()
+                        if (text.length > len - 1) {
+                            return Result.failure(
+                                IllegalArgumentException(
+                                    "数值位数超出原 token 长度（需等长）：$key[$idx] \"$text\" 长 ${text.length}，仅 ${len - 1} 字节可用",
+                                ),
+                            )
+                        }
+                        val padded = text.padStart(len - 1, ' ') + '\u0000'
+                        System.arraycopy(padded.toByteArray(Charsets.UTF_8), 0, bytes, start, len)
+                    }
+                    curveCount++
+                }
+            }
+        }
+
         // 面板相关改动才需要定位面板节点；只改关机电压/充电时跳过。
         val needPanel = patch.dfps != null || patch.framerate != null || patch.clockrate != null
         val wanted = normalizePanelToken(activePanel)
@@ -605,9 +921,9 @@ object DtboEditor {
             output.writeBytes(bytes)
             val editText = buildString {
                 if (shutdownCount > 0) append("已改关机电压 $shutdownCount 处")
-                if (chargeCount > 0 || tableCount > 0) {
+                if (chargeCount > 0 || tableCount > 0 || curveCount > 0) {
                     if (isNotEmpty()) append("、")
-                    append("已改充电功率/温控 ${chargeCount + tableCount} 处")
+                    append("已改充电功率/温控 ${chargeCount + tableCount + curveCount} 处")
                 }
                 if (patch.dfps != null || patch.framerate != null || patch.clockrate != null) {
                     if (isNotEmpty()) append("、")
@@ -617,7 +933,7 @@ object DtboEditor {
             }
             val detail = when (resealed) {
                 true -> "$editText，并重算了 AVB 摘要（ALGORITHM=NONE）"
-                false -> "$editText；镜像带签名，AVB 摘要未重算，刷入后校验会失败"
+                false -> "$editText；镜像带签名，AVB 签名已对原内容生效，改动后签名失效、刷入会校验失败（需自行重签）"
                 null -> "$editText；未找到 AVB 元数据"
             }
             Result.success(

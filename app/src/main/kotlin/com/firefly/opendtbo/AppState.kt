@@ -13,6 +13,7 @@ import com.firefly.opendtbo.device.DtboBackupManager
 import com.firefly.opendtbo.device.BatteryNode
 import com.firefly.opendtbo.device.ChargeInfo
 import com.firefly.opendtbo.device.ChargeProtocol
+import com.firefly.opendtbo.device.ChargeThermalInfo
 import com.firefly.opendtbo.device.DeviceInfo
 import com.firefly.opendtbo.device.DeviceInfoCollector
 import com.firefly.opendtbo.device.DtboEditor
@@ -79,6 +80,9 @@ object AppState {
     /** 从 dtbo 读到的充电功率/电流/温控属性；随 dtboDump 一起刷新。 */
     var chargeInfo: ChargeInfo? by mutableStateOf(null)
 
+    /** 从 dtbo 读到的充电温控墙/温控曲线/满速范围；随 dtboDump 一起刷新。 */
+    var chargeThermal: ChargeThermalInfo? by mutableStateOf(null)
+
     /** 最近一次打包产物；null 表示还没打包。 */
     var packedImage: PackResult? by mutableStateOf(null)
 
@@ -87,6 +91,9 @@ object AppState {
 
     /** 当前活跃充电协议快照，进入电池页或刷新时采集，进程内缓存。 */
     var chargeProtocol: ChargeProtocol? by mutableStateOf(null)
+
+    /** 运行时温控快照（档位/温度），进入电池页或刷新时采集，进程内缓存。 */
+    var runtimeThermal: BatteryCollector.RuntimeThermal? by mutableStateOf(null)
 
     /** 首次进入电池页点击前是否弹过警告（进程内，每次启动重置）。 */
     var batteryWarningShown: Boolean by mutableStateOf(false)
@@ -118,6 +125,14 @@ object AppState {
         if (!force && chargeProtocol != null) return chargeProtocol!!
         val fresh = withContext(Dispatchers.IO) { BatteryCollector.collectChargeProtocol() }
         chargeProtocol = fresh
+        return fresh
+    }
+
+    /** 采集运行时温控快照（IO 线程），可选强制刷新。 */
+    suspend fun ensureRuntimeThermal(force: Boolean = false): BatteryCollector.RuntimeThermal {
+        if (!force && runtimeThermal != null) return runtimeThermal!!
+        val fresh = withContext(Dispatchers.IO) { BatteryCollector.collectRuntimeThermal() }
+        runtimeThermal = fresh
         return fresh
     }
 
@@ -212,6 +227,7 @@ object AppState {
                         panelTuning = null
                         shutdownVoltage = null
                         chargeInfo = null
+                        chargeThermal = null
                         panelPatch = PanelPatch()
                         packedImage = null
                         dtboLoadState = "dtbo 分区格式不受支持：${e.message ?: "解析失败"}"
@@ -223,6 +239,7 @@ object AppState {
                 val avb = AvbParser.parseBytes(bytes)
                 val shutdown = DtboEditor.readShutdownVoltageBytes(bytes)
                 val charge = DtboEditor.readChargeInfoBytes(bytes)
+                val thermal = DtboEditor.readChargeThermalBytes(bytes)
                 // 首次读取时自动保存一份原版（官方）备份，供后续恢复；只读预览模式跳过。
                 if (fullAccess) DtboBackupManager.ensureOfficial(appContext)
                 withContext(Dispatchers.Main) {
@@ -232,6 +249,7 @@ object AppState {
                     panelTuning = tuning
                     shutdownVoltage = shutdown
                     chargeInfo = charge
+                    chargeThermal = thermal
                     panelPatch = PanelPatch()
                     packedImage = null
                     dtboLoadState = null
